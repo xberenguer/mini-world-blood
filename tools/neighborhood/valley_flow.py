@@ -458,8 +458,13 @@ class Packet:
 
     def append(self, pts, times, exits, gap, flags, rank, box, cells, ids):
         seq = len(self.runs)//RUN.size
+        # The low bits address a run. A common key for every section of
+        # the same lane keeps a distant sample stable through a junction.
+        if seq >= 1 << 18:
+            raise ValueError("Run index exceeds the VLF1 tile format")
+        slot = (mix(self.lanes+7447) & 16383) << 18
         for cell in cells:
-            self.tiles[cell].append(seq)
+            self.tiles[cell].append(slot | seq)
         self.cover.update(ids)
         self.runs += RUN.pack(*box, len(self.points)//POINT.size, len(pts),
                               len(times), rank, len(self.slots)//SLOT.size,
@@ -476,7 +481,7 @@ class Packet:
         ids = bytearray()
         for cell in self.tiles:
             index += struct.pack('<I', len(ids)//4)
-            ids += struct.pack('<%dI' % len(cell), *cell)
+            ids += struct.pack('<%dI' % len(cell), *sorted(cell))
         index += struct.pack('<I', len(ids)//4)
         a = HEADER.size + len(index)
         b = a + len(ids)

@@ -1,0 +1,125 @@
+namespace projector
+
+// Trump International Hotel Las Vegas. Static material only. Call once at
+// the end of join_exposures after east_architecture. Keep tower_roof and
+// strip_red_roof. No height writes, light timers, cast shadows or new text.
+// Each hash covers the same half-open 31 by 23 patch, RGB only.
+fn trump_roof_registered(day:[u32],night:[u32])->bool {
+    if day.len()!=1280*832 || night.len()!=day.len() {return false}
+    let box=MapBox{left:363,top:117,right:394,bottom:140}
+    // The native join runs before the late-night lighting correction.
+    // The offline survey captured the other side of that pass.
+    let dark=lot_stamp(night,box)
+    lot_stamp(day,box)==0xe520a32d81e85af5 &&
+        (dark==0x0538fd5c10df8e4a || dark==0x85f9972ea0bd0925)
+}
+
+// Use the original painted quadrilateral even where a lidar outline is
+// slightly wider. Protect its tips, both sign faces and the two colour
+// checks read by strip_red_roof. The gold below the crown is out of scope.
+fn trump_roof_accept(x:i32,y:i32,color:u32)->bool {
+    if x<=364 || x>=392 || y<=117 || y>139 {return false}
+    let u=7*(x-363)-8*(y-132)
+    let v=15*(x-363)+22*(y-132)
+    if u<0 || v<0 || u>274 || v>274 {return false}
+    if y==123 && (x==377 || x==378) {return false}
+    if x==371 && y>=137 {return false}
+    if u<20 && v>=83 && v<=192 {return false}
+    if v>=246 && u>=66 && u<=211 {return false}
+    ((color>>16)&255).to_i32()-(color&255).to_i32()<60
+}
+
+// Approximate centimetres in the fitted plan, east along its length and
+// south towards the viewer. USGS NV_ClarkCo_2_B22 and the stepped outline
+// give two setbacks each side and a shorter projection on either end.
+priv fn trump_cap_inset(e:i32,s:i32)->i32 {
+    let x=std.i32.abs(e)
+    let y=std.i32.abs(s)
+    let half=if x<2000 {1770i32} else if x<3000 {1610} else {1460}
+    let reach=if y<510 {4170i32} else {4000}
+    std.num.min(reach-x,half-y)
+}
+
+// The paired scan levels are separated by 1.46 and 3.03 metres. Translate
+// the top edges by those rises along screen vertical. Only the exposed
+// upright surfaces are darker. The long central cover has a level top.
+fn trump_cap_surface(e:i32,s:i32)->i32 {
+    let ring=trump_cap_inset(e-99,s+103)
+    if ring<0 {return 0}
+    if ring<130 {return 1}
+    if trump_cap_inset(e,s)<145 {return 2}
+    if std.i32.abs(e-205)<2960 && std.i32.abs(s+214)<399 {return 3}
+    if std.i32.abs(e)<2960 && std.i32.abs(s)<399 {return 4}
+    if std.i32.abs(e-101)<2960 && std.i32.abs(s+107)<399 {return 4}
+    // Two small south deck returns and one paler north-west cluster.
+    // Shape and position only. No claim about equipment type.
+    if std.i32.abs(e+1254)<131 && std.i32.abs(s-496)<141 {return 5}
+    if std.i32.abs(e-2335)<178 && std.i32.abs(s-676)<200 {return 5}
+    if std.i32.abs(e+2099)<219 && std.i32.abs(s+811)<239 {return 6}
+    7
+}
+
+// Keep the old gold reflection at dusk. All coloured surfaces are mixed
+// locally with the original source on both exposures, without bloom.
+priv fn trump_cap_ink(c:u32,i:i32,dark:bool)->u32 {
+    if dark {
+        if i==1 {return twilight(0xb4b1b4,c,65)}
+        if i==2 {return twilight(0x8c8992,c,90)}
+        if i==3 {return twilight(0xcdcbd2,c,76)}
+        if i==4 {return twilight(0x85818b,c,112)}
+        if i==5 {return twilight(0x5d5960,c,117)}
+        if i==6 {return twilight(0x99969e,c,62)}
+        if i==7 {return twilight(0x9998a1,c,48)}
+    } else {
+        if i==1 {return twilight(0xf0eae1,c,130)}
+        if i==2 {return twilight(0xbab8b7,c,120)}
+        if i==3 {return twilight(0xf8f6ef,c,157)}
+        if i==4 {return twilight(0xaaa6a3,c,167)}
+        if i==5 {return twilight(0x665f61,c,171)}
+        if i==6 {return twilight(0xc2bdb7,c,99)}
+        if i==7 {return twilight(0xd3d0c9,c,120)}
+    }
+    c&0xffffff
+}
+
+// Each channel has a separate 16-bit lane in screen.wide. Accumulating
+// sixteen taps cannot carry. Preserve the source high byte on both passes.
+priv fn trump_cap_mean(c:u32,total:u64)->u32 {
+    let b=((total&65535)+8)/16
+    let r=(((total>>16)&65535)+8)/16
+    let g=(((total>>32)&65535)+8)/16
+    (c&0xff000000)|((r<<16)|(g<<8)|b).to_u32()
+}
+
+fn trump_cap_pixel(x:i32,y:i32,d:u32,n:u32)->(u32,u32) {
+    if !trump_roof_accept(x,y,d) {return (d,n)}
+    let light=0u64
+    let dark=0u64
+    // 4 by 4 area integration in eighths of a native sample. The local
+    // registration has its deck centre at (378,127.5). Never round a
+    // subpixel feature up to a freestanding pixel.
+    for j in 0i32..4 {
+        let q=8*(y-128)+2*j+1
+        for i in 0i32..4 {
+            let p=8*(x-378)+2*i-3
+            let e=(191*p-256*q)/8
+            let s=(180*p+267*q)/8
+            let kind=trump_cap_surface(e,s)
+            light+=wide(trump_cap_ink(d,kind,false))
+            dark+=wide(trump_cap_ink(n,kind,true))
+        }
+    }
+    (trump_cap_mean(d,light),trump_cap_mean(n,dark))
+}
+
+fn trump_roof(mut day:[u32],mut night:[u32]) {
+    if !trump_roof_registered(day,night) {return}
+    for y in 118i32..140 {
+        for x in 365i32..392 {
+            let k=(1280*y+x).to_u64()
+            let pair=trump_cap_pixel(x,y,day[k],night[k])
+            if pair.0!=day[k] {day[k]=pair.0}
+            if pair.1!=night[k] {night[k]=pair.1}
+        }
+    }
+}

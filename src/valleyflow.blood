@@ -5,7 +5,7 @@ namespace projector
 // supplies the actual paths, directions, lane groups and controls.
 // Keep the measured counters and the county household roster distinct.
 const FLOW_BYTES:u64=45889948
-const FLOW_CRC:u32=0x3df75b64
+const FLOW_CRC:u32=0x705475f6
 const FLOW_PERIOD:i64=120000
 
 @derive(Copy)
@@ -38,7 +38,7 @@ fn flow_valid(b:[u8])->bool {
     }
     if index+4*end!=runs {return false}
     for i in 0u64..end {
-        if flow_word(b,index+4*i)>=flow_word(b,56) {return false}
+        if (flow_word(b,index+4*i)&262143)>=flow_word(b,56) {return false}
     }
     let v=0u64
     let k=0u64
@@ -98,13 +98,15 @@ fn flow_ticket(lane:i64,slot:i64)->i64 {
 @derive(Copy)
 struct FlowTime {
     phase:i64,selected:i64,offset:i64
-    weekend:bool
+    change:i64=0,previous:i64=0
 }
 
 fn flow_attendance(t:FlowTime,cycle:i64,rank:i32)->i32 {
     // Evaluate once at trip origin, not on every block entered. A seek
     // still uses motion time for the car and selected time for gates.
-    let ms=cycle*FLOW_PERIOD+t.offset
+    let origin=cycle*FLOW_PERIOD
+    let ms=origin+if origin<t.change {t.previous} else {t.offset}
+    let weekday=(ms/86400000+4)%7
     let minute=(((ms/60000)%1440+1440)%1440).to_i32()
     let hour=(minute/60).to_u64()
     let ordinary=[690i32,557,443,350,357,500,729,934,958,907,873,898,936,913,923,972,
@@ -112,7 +114,7 @@ fn flow_attendance(t:FlowTime,cycle:i64,rank:i32)->i32 {
     let weekend=[756i32,691,562,442,347,396,534,663,773,869,924,964,983,974,970,968,
         961,953,955,958,963,953,906,841,756]
     let f=minute%60
-    let q=if t.weekend {(weekend[hour]*(60-f)+weekend[hour+1]*f)/60}
+    let q=if weekday==0 || weekday==6 {(weekend[hour]*(60-f)+weekend[hour+1]*f)/60}
         else {(ordinary[hour]*(60-f)+ordinary[hour+1]*f)/60}
     if rank==1 && minute<360 {q*69/100} else {q}
 }
@@ -131,7 +133,29 @@ fn flow_closed(flags:u64,t:FlowTime,age:i64,total:i64,id:i32)->bool {
     flags&16!=0 && entry<1798804800000 && leave>1798765200000
 }
 
-priv fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,t:FlowTime) {
+// At street scale every departure is sampled. Farther out use stable,
+// lane-wide representatives. Fade through the boundary, with a symmetric
+// ramp whose integral equals the sampling probability. Weight the light
+// and body by the reciprocal in the optical pass, before glyph selection.
+@derive(Copy)
+struct FlowScale {gain:i32,edge:i32,band:i32}
+
+fn flow_scale(n:i32)->FlowScale {
+    let d=std.num.clamp(n-128,0,3309)
+    // One representative never occupies more than a native car.
+    let area=(128+d)*(128+d)/64
+    let gain=std.num.min(22528,std.num.min(area,256+6*d+d*d/530))
+    let edge=(16384*256+gain/2)/gain
+    FlowScale{gain:gain,edge:edge,band:std.num.min(16384-edge,edge/3)}
+}
+
+fn flow_weight(s:FlowScale,key:i32)->i32 {
+    if key<s.edge-s.band {return s.gain}
+    if key>=s.edge+s.band {return 0}
+    (s.gain*(2*(s.edge+s.band-key)-1)+2*s.band)/(4*s.band)
+}
+
+priv fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,t:FlowTime,weight:i32) {
     let count=data[at+22].to_u64()
     let rank=data[at+23].to_i32()
     let slots=ix.slots+12*flow_word(data,at+24)
@@ -172,7 +196,7 @@ priv fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:Ma
                 let ramp=std.num.max(1i64,std.num.min(1050i64,total/4)).to_i32()
                 let a=if flags&1!=0 && age<1050 {lamp_fade(age.to_i32(),ramp)} else {256}
                 let b=if flags&2!=0 && total-age<1050 {lamp_fade((total-age).to_i32(),ramp)} else {256}
-                pose.fade=std.num.min(a,b)
+                pose.fade=(std.num.min(a,b)*weight+128)/256
                 // Several real cars share a single final 5x7 glyph.
                 // Keep the same body. Brake lights should remain separate
                 // inside a queue rather than saturate the whole lane.
@@ -190,14 +214,23 @@ priv fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:Ma
     }
 }
 
-fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selected:i64) {
+fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selected:i64,n:i32) {
     if data.len()!=FLOW_BYTES || box.right<=VALLEY_TILE_LEFT || box.bottom<=VALLEY_TILE_TOP ||
             box.left>=VALLEY_TILE_RIGHT || box.top>=VALLEY_TILE_BOTTOM {return}
     let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
         points:flow_word(data,28),slots:flow_word(data,32)}
     let d=vegas_date(phase)
-    let t=FlowTime{phase:phase,selected:selected,offset:d.offset.to_i64()*60000,
-        weekend:d.weekday==0 || d.weekday==6}
+    let t=FlowTime{phase:phase,selected:selected,offset:d.offset.to_i64()*60000}
+    // Pin attendance to the origin cycle across both Pacific clock changes.
+    if (d.month==3 || d.month==11) && d.weekday==0 && d.hour<7 {
+        let prior=vegas_date(phase-28800000)
+        if prior.offset!=d.offset {
+            let hour=if d.month==3 {3i32} else {1}
+            t.change=(phase/3600000-(d.hour-hour).to_i64())*3600000
+            t.previous=prior.offset.to_i64()*60000
+        }
+    }
+    let scale=flow_scale(n)
     let left=std.num.max(box.left,VALLEY_TILE_LEFT)
     let top=std.num.max(box.top,VALLEY_TILE_TOP)
     let x0=(left-VALLEY_TILE_LEFT)/256
@@ -210,7 +243,10 @@ fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selecte
             let first=flow_word(data,start)
             let last=flow_word(data,start+4)
             for i in first..last {
-                let at=ix.runs+40*flow_word(data,ix.index+4*i)
+                let address=flow_word(data,ix.index+4*i)
+                let key=(address>>18).to_i32()
+                if key>=scale.edge+scale.band {break}
+                let at=ix.runs+40*(address&262143)
                 let l=rim_word(data,at)
                 let a=rim_word(data,at+4)
                 if l>=box.right || a>=box.bottom || rim_word(data,at+8)<box.left ||
@@ -218,7 +254,7 @@ fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selecte
                 // First cell of the clipped box owns a road crossing
                 // multiple tiles. The side of entry never changes its ID.
                 if x>x0 && l<VALLEY_TILE_LEFT+x*256 || y>y0 && a<VALLEY_TILE_TOP+y*256 {continue}
-                flow_lane(mut cars,data,ix,at,box,t)
+                flow_lane(mut cars,data,ix,at,box,t,flow_weight(scale,key))
             }
         }
     }
