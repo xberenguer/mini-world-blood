@@ -42,3 +42,9 @@ The private Python check translated the controller and existing column masks and
 The synthetic dusk pair at phase 0 and 12000 ms changed 89 of 91 intersected cells. All 21 placements showed colour movement at three exposure settings in the character model. Only the daylight plate came from the installation. Dusk and night used a synthetic background and the existing panel backlight formula. Compiled playback, performance and final device captures remain integration checks.
 
 These masks are specific to this Las Vegas illustration. Other cities can reuse the clock and dissolve after a separate local survey. No LA screen location is inferred.
+
+## Additional outward faces
+
+[Strip boards](../src/stripboards.blood) covers the roadside Resorts World face, SAHARA, [Fontainebleau](https://www.yaham.com/the-iconic-led-signage-at-fontainebleau-las-vegas.html), MGM Grand, [Park MGM](https://yahamled.com/park-mgm-pylon-las-vegas/), New York-New York, LINQ Promenade, [Elara](https://snadisplays.com/projects/elara-hilton-las-vegas/) and Forum Shops. Use the visible portion only, preserving the structure and unmoving crown. The northern masks verify their source artwork before drawing. The three moving programs per site use original ASCII motion and site colors. They are artistic studies of each venue, independent of its real-time ad schedule. No user photos or video frames are in the controller.
+
+The placement review used Clark County lidar and the display dimensions and photos where available. Shield the Sphere and existing animated signs from these additions. Compare identical timestamps with just the new signs enabled and disabled. In the near-view review, all nine changed visible pixels in 154 of 154 frames each in daylight and darkness. Test at a wider zoom as well and check transitions on both sides of the northern boundary. The smallest faces can merge with adjacent glyphs. Recheck after any site, camera or artwork change.

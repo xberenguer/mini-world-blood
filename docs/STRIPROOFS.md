@@ -52,3 +52,17 @@ Only the 135 unstable and 45 undersampled cases are reconsidered. The same May 2
 The box spans x 674…1106.5, y −547.5…−316.5 inclusively. Of 374 contained outlines, five were reserved and nine lacked usable geometry or visibility. Eight undersampled and seven unstable outlines were recovered. All 15 have generic `building=yes` tags. Residential use remains unverified. Counting projected centers inside the box instead includes boundary-crossing buildings and gives 6,885 → 6,983 records from 276 → 291 outlines.
 
 The full edition adds 13 unstable and 11 undersampled roofs. All 41,061 original index and color pairs remain identical. The replay fixture is 330,604 bytes with footer `0x4d0d5109`, binary SHA-256 `e53e55b7d8277997e5ceaf3488b4b06f41913be2bd36e05d6364164dfdaa644c` and CSV SHA-256 `a8c8a9a211244c5dc36426e2e6f327a88ca159be286e4593af02571ba24bc888`.
+
+## Second northern survey
+
+[strip_north_next.py](../tools/terrain/strip_north_next.py) takes the verified recovery edition as input. It checks local registered views, individual roof surfaces and color evidence for the remaining northern group. The pinned replay keeps all 41,323 earlier address and pigment pairs unchanged. Of 506 base receivers, 88 gain 2,827 samples. The other 418 retain their original materials. This yields 1,129 ways with some sampled color and 44,150 pairs in total. No lot or facade inherits a neighbor's roof color. This count does not mean every wall or full roof was confirmed.
+
+The complete replacement is 353,220 bytes. North stamp 1798320081, input CRC 0xd8ab8858, footer CRC32C 0x04eb8996, SHA-256 `4d67e7b578187fbc7492d2cbf158db9019b7dd1cf31676db81cf859341c23339`. Use one edition at a time. Keep the inputs and outputs local. The survey folder holds the frozen inventory, local ground, returns and the initial SRF1 edition. The extra folder holds paired heights, protected masks and reference probes. The city folder is a read-only copy of the pre-change release.
+
+```bash
+python3 -B -m tools.terrain.strip_north_next compare --city "$city" --extra "$extra" --out "$review" \
+    --survey "$survey" --pbf "$pbf" --ranges "$ranges"
+python3 -B -m tools.terrain.strip_north_next verify --city "$city" --extra "$extra" --out "$review"
+```
+
+Use prepare with the compare arguments and a fresh private output folder for the first run. Verify before installing. Repeat the actual ASCII comparison at both zooms. Building eligibility, sample ownership and the number of visible glyphs are separate checks.
