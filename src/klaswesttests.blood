@@ -1,0 +1,108 @@
+namespace projector
+
+test "KLAS west keeps twelve keys per end and gives only 1L the distance bars" {
+    for i in 0i32..4 {
+        let r=rwy_axis(i)
+        for end in [false,true] {
+            if end && i<2 {continue}
+            let s=if end {r.feet-r.far} else {r.near}
+            let sign=if end { -1.0f64} else {1.0}
+            let count=0i32
+            let previous=false
+            for j in -139i32..=139 {
+                let key=klas_west_mark(r,s+sign*85.0,j.to_f64()*0.5)
+                if key && !previous {count+=1}
+                previous=key
+            }
+            assert count==12
+            for side in [ -1.0f64,1.0] {
+                let precision=i==2 && !end
+                assert !klas_west_mark(r,s+sign*500.0,side*64.0)
+                assert klas_west_mark(r,s+sign*530.0,side*64.0)==precision
+                assert klas_west_mark(r,s+sign*1070.0,side*62.0)
+                assert !klas_west_mark(r,s+sign*1070.0,side*34.0)
+                assert klas_west_mark(r,s+sign*1530.0,side*52.0)==precision
+                assert !klas_west_mark(r,s+sign*1530.0,side*64.0)
+                assert klas_west_mark(r,s+sign*3030.0,side*40.0)==precision
+                assert !klas_west_mark(r,s+sign*3030.0,side*52.0)
+            }
+        }
+        assert !klas_west_mark(r, -1.0,73.0) && !klas_west_mark(r,255.0,76.0)
+    }
+}
+
+test "KLAS west reads letters before numbers and leaves the 1R crossing clear" {
+    let l=rwy_axis(2)
+    let r=rwy_axis(3)
+    // Left stem of L, then the central stroke of 1. Reverse the
+    // approach at 19L to keep its L facing the northern arrival.
+    assert klas_west_mark(l,l.near+250.0, -7.0) && !klas_west_mark(l,l.near+250.0,0.0)
+    assert klas_west_mark(l,l.near+315.0,0.0) && !klas_west_mark(l,l.near+315.0,7.0)
+    assert klas_west_mark(r,r.feet-r.far-250.0,7.0)
+    assert !klas_west_mark(r,r.feet-r.far-250.0, -7.0)
+    assert rwy_cross(15,3,rwy_pin(r,854.0,0.0))
+    for d in 270i32..445 {
+        assert !klas_west_mark(r,r.near+d.to_f64(),0.0)
+    }
+    assert klas_west_mark(r,r.near+450.0,7.0)
+    assert klas_west_mark(r,r.near+550.0,0.0)
+    assert !klas_west_mark(r,r.near+825.0,0.0)
+    assert klas_west_mark(r,r.near+835.0,0.0)
+    assert !klas_west_mark(r,r.near+950.0,0.0)
+    assert klas_west_mark(l,l.near-140.0,0.0) && klas_west_mark(l,l.near-340.0,0.0)
+    let north=r.feet-r.far
+    assert !klas_west_mark(r,north+90.0,0.0)
+    assert klas_west_mark(r,north+110.0,0.0) && klas_west_mark(r,north+510.0,0.0)
+    assert !klas_west_mark(r,north+710.0,0.0)
+}
+
+test "KLAS west interpolates the two wear bands without repeating the last station" {
+    let taps=[(210i32,154i32,89i32),(209,144,64),(201,123,35)]
+    let a=klas_west_tone(taps,0.5)
+    assert a.slab==209.5 && a.inner==149.0 && a.outer==76.5
+    assert klas_west_wear(a,10.0)==149.0 && klas_west_wear(a,26.0)==76.5
+    assert klas_west_wear(a,36.0)==0.0 && klas_west_wear(a,65.0)==0.0
+    let b=klas_west_tone(taps,2.5)
+    assert b.slab==201.0 && b.inner==123.0 && b.outer==35.0
+}
+
+test "KLAS west requires paired survey headers, open receivers and the original four taps" {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    let stamp=1798320081u64
+    let crc=0x2135795eu32
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,stamp.to_u32())
+    std.bytes.store_u32_le_slice(mut raw,8,CITY_SOUTH)
+    std.bytes.store_u32_le_slice(mut raw,12,0x63585817)
+    std.bytes.store_u32_le_slice(mut raw,16,0xd5087c48)
+    assert klas_west_registered(raw,stamp,CITY_SOUTH,true)
+    assert !klas_west_registered(raw,stamp,crc,true)
+    std.bytes.store_u32_le_slice(mut raw,8,crc)
+    assert !klas_west_registered(raw,stamp,crc,true)
+    std.bytes.store_u32_le_slice(mut raw,12,0xd8ab8858)
+    std.bytes.store_u32_le_slice(mut raw,16,0x74a4f5fb)
+    assert !klas_west_registered(raw,stamp,crc,false)
+    assert !klas_west_registered(raw,stamp+1,crc,true)
+    assert !klas_west_registered(raw[..32],stamp,crc,true)
+    // Real station colours on a sparse synthetic map. Leave one 1R
+    // sample closed and change one channel of the 1L return by one.
+    let day=Vec.filled(SOUTH_SIZE,0u32)
+    let cases=[(1963i32,1144i32,0x635a56u32,0x57504du32),
+        (2067,1119,0x7b726d,0x5f5754),(1979,940,0x847a75,0x89817e),
+        (1850,1084,0x8b817e,0x938a86),(1851,1083,0x847a77,0x847a77),
+        (1852,1083,0xdfb549,0xdfb549),
+        (1853,1083,0x9c8a6d,0x9c8a6d),(1875,965,0x726864,0x726864),
+        (2090,1166,0x837974,0x837974),(2015,1186,0xc6a690,0xc6a690)]
+    for (x,y,before,after) in cases {
+        day[(y*MAP_W+x-MAP_LEFT).to_u64()]=before
+        if x==2090 {continue}
+        let u=x-NORTH_LEFT
+        let v=y-NORTH_TOP
+        raw[33+2*(v/2*SOLAR_W+u/2).to_u64()]|=1u8<<(u%2+2*(v%2)).to_u8()
+    }
+    let solar=SolarGrid{data:.Some(move raw)}
+    klas_west_prepared(mut day,solar,stamp,crc,true)
+    for (x,y,before,after) in cases {
+        assert day[(y*MAP_W+x-MAP_LEFT).to_u64()]==after
+    }
+}

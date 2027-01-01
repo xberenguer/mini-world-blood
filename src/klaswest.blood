@@ -1,0 +1,208 @@
+namespace projector
+
+// Harry Reid west pavement. Feet from the physical ends in klas_axis.
+// Only replace an exact four-tap daylight match after the ordinary
+// survey and lighting registrations. See docs/KLASWEST.md.
+priv fn klas_west_registered(sun:[u8],stamp:u64,crc:u32,fitted:bool)->bool {
+    if !fitted || stamp!=1798320081 || !solar_grid_matches(sun,stamp) ||
+            std.bytes.load_u32_le(sun,8)!=crc {return false}
+    let north=std.bytes.load_u32_le(sun,12)
+    let valley=std.bytes.load_u32_le(sun,16)
+    (crc==0x2135795e && north==0xd8ab8858 && valley==0x74a4f5fb) ||
+        (crc==CITY_SOUTH && north==0x63585817 && valley==0xd5087c48)
+}
+
+// Reuse the shared stencil in approach coordinates. The letter is
+// nearer the keys. The 1R pair moves downfield past the 8L crossing.
+priv fn klas_west_label(id:i32,end:bool,d:f64,u:f64)->bool {
+    let first=if id==3 && !end {445.0} else {210.0}
+    let letter=d<first+80.0
+    let h=d-first-(if letter {0.0} else {80.0})
+    if h<0.0 || h>=60.0 {return false}
+    rwy_label(id,end,(if letter {306.0} else {205.0})+h*1.2,u*1.5)
+}
+
+priv fn klas_west_mark(r:RwyAxis,s:f64,u:f64)->bool {
+    let side=std.f64.abs(u)
+    if side>75.0 || s<0.0 || s>r.feet {return false}
+    if side>=72.0 {return true}
+    let a=s-r.near
+    let b=r.feet-r.far-s
+    let d=std.f64.min(a,b)
+    let end=b<a
+    if d<0.0 {
+        let before= -d
+        // The 19L chevrons start farther from the keys. Only three
+        // repeated heads resolve there and two on the 1R displacement.
+        let first=if r.id==3 && end {105i32} else {85}
+        if before<first.to_f64() {
+            let off=std.f64.min(std.f64.abs(side-18.0),std.f64.abs(side-54.0))
+            return before>=12.0 && before<52.0 && std.f64.abs(off-(before-12.0)*0.23)<2.1
+        }
+        let run=before.to_i32()-first
+        if r.id==3 && run>=(if end {600} else {400}) {return false}
+        let h=run%200
+        return (h<40 && std.f64.abs(side-h.to_f64()*0.22)<2.0) ||
+            (h>=40 && h<115 && side<1.5)
+    }
+    if d<10.0 {return true}
+    if d<170.0 {return side<70.0 && rwy_mark(r,s,u)}
+    let moved=r.id==3 && !end
+    let start=if moved {830i32} else {390}
+    if d<start.to_f64() {return klas_west_label(r.id,end,d,u)}
+    if side<2.0 && (d.to_i32()-start)%200<120 {return true}
+    let aim=if moved {1030.0} else {1020.0}
+    if d>=aim && d<aim+150.0 && side>=37.0 && side<67.0 {return true}
+    // Of the six ends here only 1L has precision touchdown groups.
+    if r.id!=2 || end || d<520.0 || d>=3095.0 {return false}
+    let station=d.to_i32()-20
+    let group=station/500
+    if group==2 || station%500>=75 {return false}
+    let bars=if group==1 {3i32} else if group<=4 {2} else {1}
+    side>=36.0 && side<36.0+12.0*bars.to_f64() && (side.to_i32()-36)%12<6
+}
+
+// USDA NAIP, 16 May 2024. Median concrete luma and the loss in two
+// lateral bands. Interpolate each independently so the two wheel paths
+// widen and fade at the observed stations, including between approaches.
+@derive(Copy)
+struct KlasWestTone {slab:f64,inner:f64,outer:f64}
+
+priv fn klas_west_tone(samples:[(i32,i32,i32)],at:f64)->KlasWestTone {
+    let t=std.f64.clamp(at,0.0,(samples.len()-1).to_f64())
+    let i=std.num.min(t.to_u64(),samples.len()-2)
+    let f=t-i.to_f64()
+    let a=samples[i]
+    let b=samples[i+1]
+    KlasWestTone{slab:a.0.to_f64()+(b.0-a.0).to_f64()*f,
+        inner:a.1.to_f64()+(b.1-a.1).to_f64()*f,outer:a.2.to_f64()+(b.2-a.2).to_f64()*f}
+}
+
+priv fn klas_west_wear(t:KlasWestTone,side:f64)->f64 {
+    if side<=14.0 {return t.inner}
+    if side<26.0 {return t.inner+(t.outer-t.inner)*(side-14.0)/12.0}
+    t.outer*std.f64.max(0.0,(36.0-side)/10.0)
+}
+
+priv fn klas_west_concrete(r:RwyAxis,q:MapPin,t:KlasWestTone,x:i32,y:i32)->u32 {
+    let loss=klas_west_wear(t,std.f64.abs(q.y))
+    let fleck=grain(x,y)%11-5
+    if klas_west_mark(r,q.x,q.y) {
+        // Centre dashes are much less distinct in the rubber than the
+        // aiming rectangles. Keep white paint below the old white point.
+        return tint(0xdedbd1,fleck-(loss*0.43).to_i32())
+    }
+    let bias=(t.slab-214.0)*0.46-loss*0.30
+    tint(0xa49b94,fleck+std.f64.round(bias).to_i32())
+}
+
+priv fn klas_west_average(taps:[u32])->u32 {
+    day_grade(avg(avg(taps[0],taps[2]),avg(taps[1],taps[3])))
+}
+
+// A subpixel fringe of yellow can round back to plain concrete after
+// averaging. Also protect the four neighbours of a strong painted line.
+priv fn klas_west_clear(day:[u32],k:u64)->bool {
+    let w=MAP_W.to_u64()
+    if k<w || k+w>=day.len() || k%w==0 || k%w==w-1 {return false}
+    for i in [k-1,k+1,k-w,k+w] {
+        let c=day[i]
+        if (c>>16)>(c&255)+64 {return false}
+    }
+    true
+}
+
+// Reconstruct the winning ground from the same half-sample points as
+// rwy_surface / taxi_pave. Leave edge mixtures, holds, yellow paint,
+// other material passes and any sample without an open SUN1 bit alone.
+priv fn klas_west_tile(day:u32,r:RwyAxis,x:i32,y:i32,offset:f64,t:KlasWestTone)->u32 {
+    let old=[0u32;4]
+    let next=[0u32;4]
+    for j in 0u64..4 {
+        let a=2*x+j.to_i32()%2
+        let b=2*y+j.to_i32()/2
+        let q=rwy_local(r,MapPin{x:a.to_f64(),y:b.to_f64()})
+        if offset==0.0 {
+            if q.x<0.0 || q.x>r.feet || std.f64.abs(q.y)>75.0 {return day}
+            old[j]=rwy_ground(r,q.x,q.y,a,b)
+            next[j]=klas_west_concrete(r,q,t,a,b)
+        } else {
+            let side=std.f64.abs(q.y-offset)
+            if side>29.0 {return day}
+            old[j]=tint(0x9b9089,grain(a,b)%13-6)
+            let dip=t.inner*std.f64.clamp((24.0-side)/10.0,0.0,1.0)
+            next[j]=tint(old[j],std.f64.round(7.0+(t.slab-214.0-dip)*0.55).to_i32())
+        }
+    }
+    if klas_west_average(old)!=day {return day}
+    klas_west_average(next)
+}
+
+// Scan just the narrow oblique bands. A nonzero offset describes a
+// straight taxiway parallel to 1L. Feather partial surveys back into
+// the unmodified exposure before either end of the measured section.
+priv fn klas_west_band(mut day:[u32],sun:[u8],r:RwyAxis,offset:f64,samples:[(i32,i32,i32)]) {
+    let taxi=offset!=0.0
+    let half=if taxi {29.0} else {75.0}
+    let lo=if taxi {1000.0} else {0.0}
+    let step=if taxi {1000.0} else {500.0}
+    let hi=if !taxi && r.id>=2 {r.feet} else {lo+step*(samples.len()-1).to_f64()}
+    let from=rwy_pin(r,lo,offset)
+    let to=rwy_pin(r,hi,offset)
+    let pad=std.f64.abs(r.sy)*half+2.0
+    let reach=std.f64.abs(r.det/r.dy)*half+2.0
+    let top=std.num.max(0,((to.y-pad)*0.5).to_i32())
+    let bottom=std.num.min(MAP_H-1,((from.y+pad)*0.5).to_i32())
+    for y in top..=bottom {
+        let row=2.0*y.to_f64()+0.5
+        let mid=from.x+(row-from.y)*r.dx/r.dy
+        let left=std.num.max(0,((mid-reach)*0.5).to_i32())
+        let right=std.num.min(MAP_W-1,((mid+reach)*0.5).to_i32())
+        for x in left..=right {
+            let p=MapPin{x:2.0*x.to_f64()+0.5,y:row}
+            let q=rwy_local(r,p)
+            if q.x<lo || q.x>hi || std.f64.abs(q.y-offset)>half || !klas_open(sun,x+MAP_LEFT,y) {continue}
+            // The two oblique runways own both intersections with 8L.
+            if r.id==0 && q.x<1700.0 && rwy_cross(15,0,p) {continue}
+            let k=(y*MAP_W+x).to_u64()
+            if taxi && !klas_west_clear(day,k) {continue}
+            let t=klas_west_tone(samples,(q.x-lo)/step)
+            let c=klas_west_tile(day[k],r,x,y,offset,t)
+            if c==day[k] {continue}
+            let fade=if taxi {std.f64.min(q.x-lo,hi-q.x)/180.0}
+                else if r.id<2 {(hi-q.x)/650.0} else {1.0}
+            day[k]=twilight(c,day[k],(256.0*std.f64.min(1.0,fade)).to_u32())
+        }
+    }
+}
+
+fn klas_west_prepared(mut day:[u32],solar:SolarGrid,stamp:u64,crc:u32,fitted:bool) {
+    if day.len()!=SOUTH_SIZE {return}
+    let .Some(sun)=solar.data else {return}
+    if !klas_west_registered(sun,stamp,crc,fitted) {return}
+    // 8L and 8R west ends only. The last 650 ft blend into the old bake.
+    klas_west_band(mut day,sun,rwy_axis(0),0.0,[
+        (210,7,5),(208,5,3),(220,0,0),(217,0,0),(218,0,0),
+        (220,0,1),(220,7,6),(222,15,9),(222,16,9),(221,23,7)])
+    klas_west_band(mut day,sun,rwy_axis(1),0.0,[
+        (221,0,3),(220,5,0),(220,109,5),(218,159,38),(218,157,46),(215,148,16),(217,130,22)])
+    let west=rwy_axis(2)
+    klas_west_band(mut day,sun,west,0.0,[
+        (207,1,1),(206,1,0),(209,19,4),(210,139,27),(209,154,87),
+        (212,157,101),(210,154,89),(209,144,64),(201,123,35),(211,122,15),
+        (212,123,18),(210,114,20),(212,131,13),(212,145,32),(211,149,51),
+        (207,146,67),(213,141,26),(212,34,7),(209,16,8),(207,16,6)])
+    klas_west_band(mut day,sun,rwy_axis(3),0.0,[
+        (216,20,16),(218,18,25),(217,13,12),(217,101,12),(218,155,34),
+        (217,150,30),(215,137,20),(215,77,11),(216,37,10),(216,24,10),
+        (217,30,9),(216,40,10),(216,55,11),(215,85,23),(218,134,42),
+        (222,141,54),(223,61,28),(222,10,5),(223,5,4),(222,6,5)])
+    // OSM 480508875, 183054090, 183050005. Geometry © OpenStreetMap
+    // contributors, ODbL 1.0. Only the straight sections, no apron fill.
+    klas_west_band(mut day,sun,west, -643.0,[
+        (204,5,0),(214,6,0),(217,6,0),(212,7,0),(217,13,0),(215,8,0),(224,14,0),(223,19,0),(207,6,0)])
+    klas_west_band(mut day,sun,west, -402.0,[
+        (206,5,0),(209,4,0),(209,8,0),(211,10,0),(213,12,0),(213,3,0),(211,7,0),(213,3,0),(208,6,0)])
+    klas_west_band(mut day,sun,west,397.0,[
+        (214,-1,0),(218,2,0),(217,3,0),(225,7,0),(226,7,0),(224,15,0),(214,17,0),(209,8,0),(211,2,0)])
+}
