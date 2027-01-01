@@ -1,0 +1,63 @@
+namespace projector
+
+// Rebuild the shadow coverage only when the sun moves to the next
+// half-metre bucket at the top tier or a construction step changes.
+// Each half-sample keeps the strongest occluder on its path, so the
+// edge of an arch never doubles the slab shadow on the same receiver.
+priv fn yard_intercept(mut mask:[u8],a:MapPin,b:MapPin,strength:u8) {
+    let x=b.x-a.x
+    let y=b.y-a.y
+    let m=std.num.max(1i32,std.f64.ceil(std.f64.max(std.f64.abs(x),std.f64.abs(y))).to_i32())
+    for j in 0i32..=m {
+        let t=j.to_f64()/m.to_f64()
+        let u=std.f64.round(a.x+x*t).to_i32()-YARD_LEFT
+        let v=std.f64.round(a.y+y*t).to_i32()-YARD_TOP
+        if u<0 || u>=YARD_W || v<0 || v>=YARD_H {continue}
+        let k=(v*YARD_W+u).to_u64()
+        if mask[k]<strength {mask[k]=strength}
+    }
+}
+
+priv fn yard_roof_cast(mut mask:[u8],stage:YardStage,dx:f64,dy:f64) {
+    if !stage.shoring || mask.len()!=(YARD_W*YARD_H).to_u64() {return}
+    let o=yard_origin()
+    let up=site_point(MapPin{},dx/36.0,dy/36.0,0.0)
+    for i in 0i32..5 {
+        let pieces=if i<stage.spans {5i32} else if i==stage.spans {stage.end_pieces} else {0}
+        let a=yard_project_arch(o,i,1.0,0,up)
+        let b=yard_project_arch(o,i,1.0,2,up)
+        for j in 1i32..=pieces*5 {
+            let q=1.0-j.to_f64()*0.08
+            let c=yard_project_arch(o,i,q,0,up)
+            let d=yard_project_arch(o,i,q,2,up)
+            yard_intercept(mut mask,a,c,64)
+            yard_intercept(mut mask,b,d,50)
+            yard_intercept(mut mask,b,c,28)
+            a=c
+            b=d
+        }
+        if stage.links && i>0 && i<stage.spans {
+            for j in 1i32..12 {
+                let q=1.0-j.to_f64()/6.0
+                yard_intercept(mut mask,yard_project_arch(o,i,q,0,up),
+                    yard_project_arch(o,i-1,q,0,up),32)
+            }
+        }
+        let count=yard_sheets(stage.panels,i)
+        for k in 0i32..count {
+            let q= -0.96+k.to_f64()*0.008
+            let start=yard_project_arch(o,i,q,0,up)
+            let end=yard_project_arch(o,i+1,q,0,up)
+            yard_intercept(mut mask,start,play_line(start,end,yard_sheet_edge(i,k,count)),91)
+        }
+    }
+}
+
+priv fn yard_sun_filter(mask:[u8],x:i32,y:i32)->u32 {
+    let u=x-YARD_LEFT
+    let v=y-YARD_TOP
+    if u<0 || v<0 || u>=YARD_W-1 || v>=YARD_H-1 {return 0}
+    let k=(v*YARD_W+u).to_u64()
+    let w=YARD_W.to_u64()
+    (mask[k].to_u32()+mask[k+1].to_u32()+mask[k+w].to_u32()+mask[k+w+1].to_u32()+2)/4
+}

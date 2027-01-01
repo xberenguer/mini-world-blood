@@ -1,9 +1,5 @@
 # Ballpark construction at Tropicana
 
-<a href="https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748"><picture><source media="(prefers-reduced-motion: reduce)" srcset="https://xberenguer.github.io/mini-world-blood/gallery/ropes.webp?v=vegas1"><img src="https://xberenguer.github.io/mini-world-blood/gallery/ropes.gif?v=vegas1" alt="Three crane booms pivot above the Las Vegas ballpark site." width="610"></picture></a>
-
-[Watch the cranes from Tropicana](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/ropes-view.webp?v=vegas1) · Follow the cables from the short counterweight arm to the end of the long boom.
-
 Choose **LV → Tropicana & Ballpark** on the Mac desktop or move to
 (1360, 1060) on either host with the registered south map. Look just
 above the middle of the frame. The clearing at Las Vegas Boulevard
@@ -61,8 +57,12 @@ model changes, with estimates called out.
 | August 18 | [Second arch complete](https://www.reviewjournal.com/sports/athletics/truss-the-process-2nd-as-las-vegas-ballpark-roof-arch-installation-complete-3865626/). |
 | October 7 | [Third arch complete](https://www.reviewjournal.com/?p=3896712), reaching the high point. |
 | October 27 and November 13 | [Two sections on the fourth span](https://www.reviewjournal.com/sports/athletics/temporary-plaza-at-athletics-ballpark-weighed-as-funding-remains-uncertain-3909916/) and a [dated independent observation](https://www.youtube.com/watch?v=Ej7MdW61JuM) of the completed arch. |
+| November 23 | [Construction observation](https://www.youtube.com/watch?v=lRqWJGBU6pE) and the [November board record](https://www.lvstadiumauthority.com/docs/2026/12/03/Posted%20Agenda%20Book%20-%20December%203%2C%202026%20SA.pdf#page=7) support the start of low concrete work in the southeast yard. |
+| December 7 | [Dismantling and cross members](https://www.youtube.com/watch?v=cQQlMi96eiA). The tall interior rig, its shadow and its light leave the model together. The exact removal time is uncertain. |
 | December 10 | [A December 14 report](https://x.com/mickakers/status/2132624228595990963) describes the first piece of the final span going up the previous Thursday. The modeled end and section length are estimates. |
+| December 16 | [Site observation](https://www.youtube.com/watch?v=4cMXZPJhKns) places panels at the low southwest end. Coverage and individual sheet widths are estimates. |
 | December 23 | [Site update](https://www.reviewjournal.com/sports/athletics/as-ballpark-set-to-hit-major-construction-milestone-in-early-2027-3930786/) and a [southwest panel observation](https://www.youtube.com/watch?v=Kkh0hhlDwOM). Several towers remain. The forecast of a January completion leaves the outfield arch open in the model. |
+| December 30 | [Steel and concrete work](https://www.youtube.com/watch?v=IM-Dc2KPTr8) and [temporary supports](https://x.com/seventensuited/status/2138341955851681830). Extend the southwest sheets, thin part of the shoring and advance the forms. The exact edges of these changes remain estimates. |
 
 Small geometric blocks of color on the fence mark the mural phases
 reported in [July](https://www.fox5vegas.com/2026/07/17/mlb-meets-local-art-murals-coming-vegas-stadium-site/),
@@ -73,9 +73,7 @@ copied into the source or caches.
 
 ## The fork above the roof
 
-Compare the [Sunday silhouette](https://xberenguer.github.io/mini-world-blood/#view=1798400100000,1412,748), [Monday lift](https://xberenguer.github.io/mini-world-blood/#view=1798486500000,1412,748)
-and [parked cranes after dark](https://xberenguer.github.io/mini-world-blood/#view=1798515420000,1412,748).
-Use pan `1412 748` for those three views. A red fork rises on either
+Use pan `1412 748` at fields 128 and 224. A red fork rises on either
 side of the bowl. Follow the longer arm down the vertical line to the
 hook. The short brace and the cable across the tips turn with the load.
 As an arm points toward the viewer, the two sides can overlap.
@@ -101,10 +99,11 @@ The shift calendar, lift radius and tip height are unchanged.
 ## Watching the work
 
 Compare Sunday, December 27 and Monday, December 28, 2026 at 11:35 PST.
-The Sunday cranes are parked. On Monday the interior machine raises a
-small load, rotates after the hook clears, lowers it, and returns empty.
-The three twelve-minute cycles start at different times. They represent
-routine handling of material. Major roof sections take much longer to set.
+Both exterior cranes park on Sunday. On Monday the hoists lift,
+swing after the hook clears, lower the load, and return empty. Replay
+November 23 at 11:35 PST (1795462500000 ms) to see the third rig
+inside the bowl. The offset twelve-minute cycles represent routine
+handling of material. Major roof sections take much longer to set.
 
 The simulated shift runs 05:30–17:00 Monday to Saturday from June 1, 2026
 through January 31, 2027, with Thanksgiving, Christmas and New Year’s Day
@@ -134,6 +133,17 @@ The [material checks](STRIP-FACADES.md#day-and-night-review) compare
 the same part of the bowl at midday, dusk and night. They check rendered
 brightness, without claiming a measured illuminance.
 
+## Across the east fence
+
+At Desert Rose the four courtyard voids, cap returns and low red wing
+follow [relation 1631815](https://www.openstreetmap.org/relation/1631815)
+and its member outlines. The [USGS Clark County scan](https://www.usgs.gov/3d-elevation-program)
+and [USDA NAIP](https://naip-usdaonline.hub.arcgis.com/) from May 2024 guide
+the heights and roof tones. Keep the interior courts, driveways, pool,
+and the portions outside the bounded review intact. The [shrine south
+of Reno](https://www.openstreetmap.org/way/135297591) has only a small
+registered area of roof color in this view. The remainder is still open.
+
 ## Checks and costs
 
 Run `blood test --release --guard -k Ballpark`. The checks include a full
@@ -145,7 +155,11 @@ return to the live clock.
 
 The terrain uses the same four half-step footprints as the valley
 landmarks. It fades in over the first 80 display pixels beyond City 1.
-Slab shadows reuse the projected solar offset rounded to half a metre.
+The slab, steel and sheets reuse one ground mask keyed by the dated
+stage and the projected solar offset rounded to half a metre. Each
+receiver takes the strongest cast once. The same crane joints, weather,
+clock and dated steel drive the normal and wider views. A thin member
+can contribute a partial glyph while preserving the underlying soil.
 The moving booms and their struts project separately, clipped to the lot. The ground
 mask excludes walls, offices and material stacks.
 

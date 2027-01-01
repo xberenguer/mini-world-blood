@@ -4,7 +4,7 @@ namespace projector
 // casts into the bowl. Quantize the shift at the top of the stand to
 // half a metre. Cloud cover and the low-sun fade remain continuous.
 struct YardCast {
-    east:i32,north:i32,first:[u64;5]=[0u64;5],samples:Vec<u32>
+    stage:YardStage,east:i32,north:i32,first:[u64;5]=[0u64;5],samples:Vec<u32>
 }
 
 fn yard_shaded(b:MapPin,dx:f64,dy:f64,scale:f64,floors:i32)->bool {
@@ -20,7 +20,7 @@ fn yard_shaded(b:MapPin,dx:f64,dy:f64,scale:f64,floors:i32)->bool {
     if z<=0.0 {return false}
     let u=(d+(if inside {std.f64.sqrt(z)} else { -std.f64.sqrt(z)}))/scale
     if u<=0.0 || u>1.0 {return false}
-    let open=b.y-u*dy-0.19*(b.x-u*dx)>74.0
+    let open=yard_outfield(b.x-u*dx,b.y-u*dy)
     !open || u*floors.to_f64()<=1.0
 }
 
@@ -30,20 +30,24 @@ fn yard_receiver(ground:[u8],x:i32,y:i32)->bool {
     v>=0 && u>=0 && v<YARD_H && u<YARD_W && ground[(v*YARD_W+u).to_u64()]!=0
 }
 
-priv fn yard_cast(deck:YardDeck,e:i32,n:i32,floors:i32)->YardCast {
+priv fn yard_cast(deck:YardDeck,e:i32,n:i32,floors:i32,stage:YardStage)->YardCast {
     let dx=e.to_f64()*0.5
     let dy=n.to_f64()*0.5
     let scale=dx*dx+dy*dy
-    let cast=YardCast{east:e,north:n,samples:Vec.with_capacity<u32>(16000)}
+    let cast=YardCast{stage:stage,east:e,north:n,samples:Vec.with_capacity<u32>(16000)}
     if scale==0.0 {return cast}
     let o=yard_origin()
+    let mask=Vec.filled(if stage.shoring {(YARD_W*YARD_H).to_u64()} else {0u64},0u8)
+    if stage.shoring {yard_roof_cast(mut mask,stage,dx,dy)}
     for j in 0u64..4 {
         cast.first[j]=cast.samples.len()
         for k in deck.palette.first[j]..deck.palette.first[j+1] {
             let q=deck.palette.colors[k]
             if q.alpha!=256 || !yard_receiver(deck.ground,q.x,q.y) {continue}
             let b=site_base(o,q.x,q.y)
-            if yard_shaded(b,dx,dy,scale,floors) {cast.samples.push(k.to_u32())}
+            let strength=if yard_shaded(b,dx,dy,scale,floors) {93u32}
+                else if stage.shoring {yard_sun_filter(mask,q.x,q.y)} else {0}
+            if strength!=0 {cast.samples.push((strength<<24)|k.to_u32())}
         }
     }
     cast.first[4]=cast.samples.len()
@@ -52,26 +56,33 @@ priv fn yard_cast(deck:YardDeck,e:i32,n:i32,floors:i32)->YardCast {
 
 // All these taps were marked for restoration by site_ground.
 fn yard_shadows(mut view:[u32],mut last:Option<YardCast>,deck:YardDeck,
-        p:Pan,t:VegasTime,level:i32,floors:i32) {
-    if view.len()!=1280*832 || t.sun_up<=0 {return}
+        p:Pan,t:VegasTime,level:i32,floors:i32,stage:YardStage) {
+    let crop=view.len()==(YARD_W*YARD_H).to_u64()
+    if (!crop && view.len()!=1280*832) || t.sun_up<=0 {return}
     let light=air_sun(t,level)
     let alpha=(93.0*light.power).to_u32()
     if alpha==0 {return}
     let ratio=18.0*floors.to_f64()/std.num.max(70000,t.sun_up).to_f64()
     let e=std.f64.round(t.cast_east.to_f64()*ratio).to_i32()
     let n=std.f64.round(t.cast_north.to_f64()*ratio).to_i32()
-    if !(last is .Some(s) && s.east==e && s.north==n) {
-        last=.Some(yard_cast(deck,e,n,floors))
+    if !(last is .Some(s) && s.east==e && s.north==n && s.stage==stage) {
+        last=.Some(yard_cast(deck,e,n,floors,stage))
     }
     let .Some(shade)=last else {return}
     let j=((p.x&1)+2*(p.y&1)).to_u64()
     for i in shade.first[j]..shade.first[j+1] {
-        let q=deck.palette.colors[shade.samples[i].to_u64()]
+        let hit=shade.samples[i]
+        let q=deck.palette.colors[(hit&0xffffff).to_u64()]
+        let a=(alpha*(hit>>24)+46)/93
+        if crop {
+            yard_block(mut view,q.x,q.y,0x312d42,a)
+            continue
+        }
         let x=(q.x-p.x)/2
         let y=(q.y-p.y)/2
         if x<0 || x>=1280 || y<0 || y>=832 {continue}
         let k=(y*1280+x).to_u64()
-        view[k]=twilight(0x312d42,view[k],alpha)
+        view[k]=twilight(0x312d42,view[k],a)
     }
 }
 
@@ -103,10 +114,10 @@ priv fn yard_arm_shade(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
         let x=std.f64.round(a.x+dx*q).to_i32()
         let y=std.f64.round(a.y+dy*q).to_i32()
         if !yard_receiver(grade,x,y) {continue}
-        hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,0x322d42,alpha.to_u32())
+        yard_plot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,0x322d42,alpha.to_u32())
         let side=if std.f64.abs(dx)<std.f64.abs(dy) {1i32} else {0}
         if yard_receiver(grade,x+side,y+1-side) {
-            hotel_dot(mut pix,mut keys,mut tiles,x+side-p.x,y+1-side-p.y,0x322d42,(alpha/2).to_u32())
+            yard_plot(mut pix,mut keys,mut tiles,x+side-p.x,y+1-side-p.y,0x322d42,(alpha/2).to_u32())
         }
     }
 }

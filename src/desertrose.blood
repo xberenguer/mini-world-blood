@@ -1,0 +1,164 @@
+namespace projector
+
+// Desert Rose Resort east of the construction fence. OSM relation 1631815,
+// Nevada extract 1798320081, © OpenStreetMap contributors, ODbL 1.0.
+// Decimetres relative to yard_origin. Four independent court voids.
+// USGS NV_ClarkCo_2_B22 and USDA NAIP 126219 (2024-05-16). One local
+// installation, no photographic light field, no animated overlay.
+const ROSE_X:i32=1407
+const ROSE_Y:i32=744
+const ROSE_W:i32=70
+const ROSE_H:i32=58
+const ROSE_COUNT:u64=70*58
+const ROSE_TAPS:u64=4*ROSE_COUNT
+const ROSE_TILES:u64=ROSE_COUNT/4
+
+// The upper byte holds vertical half-samples. Muted colors represent
+// measured bright membranes, red corner roofs and the lower red wing.
+priv fn rose_roof(e:f64,n:f64)->u32 {
+    if e<170.0 || e>270.0 || n< -206.0 || n> -59.0 {return 0}
+    if n> -124.0 {
+        if e<220.0 {
+            if !site_inside([2064,-1227,1710,-1229,1706,-603,2059,-601],e,n) ||
+                site_inside([1948,-788,1808,-789,1810,-1040,1950,-1040,
+                    1949,-982,1867,-982,1867,-846,1948,-845],e,n) {return 0}
+        } else {
+            if !site_inside([2666,-598,2311,-600,2316,-1227,2670,-1225],e,n) ||
+                site_inside([2558,-786,2559,-1037,2420,-1038,2420,-980,
+                    2501,-980,2500,-843,2418,-843,2418,-786],e,n) {return 0}
+        }
+    } else if n> -141.0 {
+        if site_inside([2403,-1252,2405,-1400,2690,-1396,2689,-1345,
+                2689,-1323,2689,-1302,2688,-1249],e,n) {return 0x03a7786a}
+        return 0
+    } else if e<220.0 {
+        if !site_inside([1709,-2046,1705,-1418,2060,-1415,2065,-2043],e,n) ||
+            site_inside([1955,-1662,1874,-1662,1874,-1799,1956,-1798,
+                1957,-1856,1817,-1857,1816,-1606,1955,-1605],e,n) {return 0}
+    } else {
+        if !site_inside([2673,-2055,2668,-1427,2313,-1430,2318,-2058],e,n) ||
+            site_inside([2564,-1615,2423,-1616,2423,-1673,2505,-1673,
+                2506,-1810,2425,-1810,2425,-1868,2565,-1867],e,n) {return 0}
+    }
+    let east=e>220.0
+    let lower=n< -141.0
+    let end=if lower {
+        if east {e<239.8 || e>258.8} else {e<179.0 || e>198.0}
+    } else if east {e<239.6 || e>258.5} else {e<179.1 || e>197.9}
+    let cap=if lower {
+        if east {n< -197.3 || n> -151.2} else {n< -196.1 || n> -150.0}
+    } else if east {n< -114.2 || n> -68.3} else {n< -114.4 || n> -68.6}
+    if end && cap {0x06b48075} else {0x05d6d3c9}
+}
+
+struct RosePlan {
+    taps:Vec<u32>=Vec.filled(ROSE_TAPS,0u32)
+    cast:Vec<u8>=Vec.filled(ROSE_TILES,0u8)
+    keep:Vec<u8>=Vec.filled(ROSE_COUNT,0u8)
+}
+
+priv fn rose_project()->RosePlan {
+    let plan=RosePlan{}
+    let origin=yard_origin()
+    // Full sample squares touching the Reno and service lane casings or
+    // mapped pools at grade or after the modeled lift. Local y*70+x.
+    for i in [1203u64,1274,1417,1488,1631,1702,1845,2274,2342,2721,2722,2789,
+            2790,2794,2858,2862,2931,2999,3059,3068,3130,3200,3268,3338,
+            3406,3410,3475,3478,3542,3543,3547,3611,3615,3684,3752,3821] {
+        plan.keep[i]=1
+    }
+    // Clip after extrusion. A cut through either east block is not a wall.
+    for y in 0i32..ROSE_H {
+        for x in 0i32..ROSE_W {
+            let p=site_metres(origin,(2*(ROSE_X+x)).to_f64()+0.5,(2*(ROSE_Y+y)).to_f64()+0.5)
+            if p.x>254.0 {plan.keep[(y*ROSE_W+x).to_u64()]=1}
+        }
+    }
+    for x in 0i32..2*ROSE_W {
+        let front=2*ROSE_H
+        for k in 0i32..2*ROSE_H {
+            let y=2*ROSE_H-1-k
+            let p=site_base(origin,2*ROSE_X+x,2*ROSE_Y+y)
+            let color=rose_roof(p.x,p.y)
+            if color==0 {front=std.num.min(front,y);continue}
+            let h=(color>>24).to_i32()
+            let n=(y/2*ROSE_W+x/2).to_u64()
+            if plan.keep[n]==0 {
+                let t=(y/4*(ROSE_W/2)+x/4).to_u64()
+                let tile=site_metres(origin,(2*ROSE_X+x/4*4).to_f64()+1.5,
+                    (2*ROSE_Y+y/4*4).to_f64()+1.5)
+                if tile.x<=254.0 {plan.cast[t]=std.num.max(plan.cast[t],h.to_u8())}
+            }
+            let top=y-h
+            if top>=front || top<0 {continue}
+            plan.taps[(top*2*ROSE_W+x).to_u64()]=color
+            for v in top+1..front {
+                let side=if (v-top)%2==1 {0xffad9d90u32} else {0xff96877e}
+                plan.taps[(v*2*ROSE_W+x).to_u64()]=side
+            }
+            front=top
+        }
+    }
+    plan
+}
+
+priv fn rose_expose(mut day:[u32],mut dark:[u32],mut sun:[u8],plan:RosePlan)->Vec<u32> {
+    let faces=Vec.filled(ROSE_COUNT,0xfefefefeu32)
+    for y in 0i32..ROSE_H {
+        for x in 0i32..ROSE_W {
+            let i=(y*ROSE_W+x).to_u64()
+            let sx=ROSE_X+x-NORTH_LEFT
+            let sy=ROSE_Y+y-NORTH_TOP
+            let at=32+2*((sy/2)*SOLAR_W+sx/2).to_u64()
+            if x%2==0 && y%2==0 {
+                let h=plan.cast[(y/2*(ROSE_W/2)+x/2).to_u64()]
+                sun[at]=std.num.max(sun[at],h)
+            }
+            let bit=1u8<<((sx%2)+2*(sy%2)).to_u8()
+            if plan.keep[i]!=0 || (sun[at+1]&bit)==0 {continue}
+            let dst=((y+ROSE_Y)*MAP_W+ROSE_X+x-MAP_LEFT).to_u64()
+            let prior=day[dst]
+            let dim=dark[dst]
+            let a=[prior;4]
+            let b=[dim;4]
+            let face=0xfefefefeu32
+            for j in 0u64..4 {
+                let u=(y*4*ROSE_W+2*x).to_u64()+(j/2)*140+j%2
+                let ink=plan.taps[u]
+                if ink==0 {continue}
+                let shift=(8*j).to_u32()
+                face=(face&(0xffffffffu32^(255u32<<shift)))|((ink>>24)<<shift)
+                a[j]=ink&0xffffff
+                b[j]=roof_night(a[j])
+            }
+            if face==0xfefefefe {continue}
+            faces[i]=face
+            day[dst]=avg(avg(a[0],a[1]),avg(a[2],a[3]))
+            dark[dst]=avg(avg(b[0],b[1]),avg(b[2],b[3]))
+            sun[at+1]&=255u8^bit
+        }
+    }
+    faces
+}
+
+fn desert_rose_install(mut map:South) {
+    if !strip_matched(map) || !yard_registered(map) ||
+            map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {return}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return}
+    if std.bytes.load_u32_le(sun,8)==0x2135795e {
+        let plan=rose_project()
+        let faces=rose_expose(mut map.light,mut map.dark,mut sun,plan)
+        replace_roof_window(mut map.solar.roofs,mut faces,ROSE_X,ROSE_Y,ROSE_W,ROSE_H)
+        map.solar.shade=.None
+        map.solar.epoch= -1
+    }
+    map.solar.data=.Some(move sun)
+}
+
+test "Desert Rose preserves the four courts, service gap and shared pool" {
+    assert rose_roof(184.0,-90.0)==0 && rose_roof(253.0,-90.0)==0
+    assert rose_roof(184.0,-174.0)==0 && rose_roof(253.0,-174.0)==0
+    assert rose_roof(218.0,-130.0)==0 && rose_roof(218.0,-72.0)==0
+    assert (rose_roof(200.0,-90.0)>>24)==5 && (rose_roof(235.0,-64.0)>>24)==6
+    assert (rose_roof(246.0,-133.0)>>24)==3
+}
