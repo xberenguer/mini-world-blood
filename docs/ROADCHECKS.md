@@ -1,5 +1,23 @@
 # Road verification record
 
+## Daily trips on the final grid
+
+[Replay the 1× scenes](DAYLIFE.md) and compare with a build without
+these routines at the same location, UTC time and camera history.
+On January 1, 2027 the integrated survey check compared 597 pairs,
+including 144 full frames. It found no changed cells outside the selected
+activity areas and no new tone warnings among 10,764 changed or adjacent
+patch checks. At the Home camera, six 03:00 and six 21:00 control pairs
+matched in full. These are fixed tests, not a promise of silence at those
+times on every other day.
+
+At the four Route 202 stops, 29 of 32 samples at 1× crossed a mean channel
+change of 12. At twice that field width, 19 of 32 did. The Rio entrance
+changed in all eight samples there but none crossed that threshold. Track
+that weakness separately from bookings. A changed cell does not by itself
+demonstrate travel. [The comparison tool](../tools/life/replay.py) checks
+sequences for directed movement and can require quiet comparison sites.
+
 ## Choose the installed LA edition
 
 When all four local LST1 files are absent, the release check identifies

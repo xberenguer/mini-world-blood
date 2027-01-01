@@ -63,6 +63,7 @@ FULL = (0, 0, blocks.WIDTH, blocks.HEIGHT)
 # credentials, private videos and saved state, even if present at the source.
 INPUTS = """strip.png margins.png deuce.json bepis.txt
 south.bin north.bin northcast.bin valley.bin west.bin summerlin.bin sun.bin
+strip-ground.bin strip-roofs.bin north-lots.bin
 region-day.bin region-night.bin ridge.bin season.bin basin.bin lots.bin
 mountain-traffic.bin mountain-roads.bin mountain-streets.bin mountain-details.bin
 mountain-infill.bin mountain-lamps.bin mountain-roofs.bin urban-night.bin

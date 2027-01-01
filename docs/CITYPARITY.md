@@ -139,6 +139,13 @@ vehicle beacons on distinct lighting paths.
 
 ## Roads and trips
 
+[Follow a day of visits](DAYLIFE.md) for the Vegas reference. Reuse the
+household reservation, measured approach, stop, walk, dwell and return
+sequence for LA and Barcelona with each city's own paths and local hours.
+Keep a service date with a transit trip. A parked car must stay parked
+while its occupants walk. Track both the booked count and the number of
+journeys visible after the final character pass at each camera width.
+
 See [the Vegas to LA drive](world/REGISTERED-DRIVE.md) for the route, camera stops, coverage and limits. Check [both directions](world/OPPOSITE.md) for missing lanes and verify deck masks over vehicles and lights at each zoom level.
 
 **Partial · verify every new coverage area.** Compare the [whole-network audit](ROADNETWORK.md) and [Vegas through routes](CITYTRAFFIC.md) with [LA district streets](../tools/terrain/LA_ROADS.md), [regional geometry](../tools/terrain/LA_REGIONAL_ROADS.md) and [freeway movement](../tools/terrain/LA_REGIONAL_TRAFFIC.md). Preserve the number and direction of people and vehicles across all levels of detail. Report any sampled subset.
