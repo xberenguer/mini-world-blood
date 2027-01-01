@@ -795,7 +795,7 @@ fi
 # A final field identifies LA and drive zoom in thousandths or the
 # Mojave sampling pitch in metres. The regular Vegas archive command
 # and Pages manifests remain independent.
-if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 && $atlas_only == 0 ]]; then cat "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
+if [[ $mode == check && $mojave_only == 0 && $eclipse_only == 0 && $earth_detail == 0 && $bcn_only == 0 && $devore_only == 0 && $atlas_only == 0 ]]; then cat "$root/tools/readme-shots.txt" "$root/tools/bcn-shots.txt" "$root/tools/la-shots.txt" "$root/tools/la-ground-shots.txt" "$root/tools/drive-shots.txt" "$root/tools/devore-shots.txt" "$root/tools/weather-shots.txt" "$root/tools/vegas-weather-shots.txt" "$root/tools/vegas-gauge-shots.txt" "$root/tools/vegas-valley-shots.txt" "$root/tools/mojave-shots.txt" "$root/tools/atlas-shots.txt" "$root/tools/primary-shots.txt" "$root/tools/eclipse-shots.txt" "$root/tools/earth-detail-shots.txt" >> shots; fi
 devore_camera=
 mountain_camera=
 while read -r name ms x y col row cols rows frames step fps poster zoom; do
