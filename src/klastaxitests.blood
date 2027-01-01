@@ -1,0 +1,198 @@
+namespace projector
+
+// Feed the original mapped exit to the receiver as sparse synthetic
+// measurements. The renderer must use the two measured positions.
+priv fn klas_test_fix(at:i64,pos:Plane)->AirFix {
+    let p=pos
+    p.model=airframe("B738","")
+    p.opacity=0
+    AirFix{at:at,point:p}
+}
+
+test "KLAS taxi retains the turn off 26R and the stop before crossing 26R" {
+    let t=1798361742000i64
+    for k in 0i32..3 {
+        let a=if k==0 {land_jet(70.0)} else if k==1 {parallel_arrival(88.0)} else {gate_in(0,220.0)}
+        let b=if k==0 {land_jet(75.0)} else if k==1 {parallel_arrival(93.0)} else {a}
+        let c=if k==0 {land_jet(88.0)} else if k==1 {parallel_arrival(106.0)} else {a}
+        let pool=FlightPool{stamp:t+13000}
+        air_insert(mut pool,1,klas_test_fix(t-5000,a))
+        air_insert(mut pool,1,klas_test_fix(t,b))
+        air_insert(mut pool,1,klas_test_fix(t+13000,c))
+        let out=[Plane{};2]
+        let jets=[RampJet{};2]
+        for step in 0i64..131 {
+            let now=t+AIR_OBSERVATION_MS+step*100
+            assert flight_points(mut out,pool,now)==1
+            let p=out[0]
+            assert p.opacity==256 && p.ground && p.model==airframe("B738","")
+            assert camera_turns(mut jets,out,1,now,valley_pan(3483,784),pool,true,AircraftSun{})==1
+            assert jets[0].style==.Reported
+            if step==0 {assert p.lat==b.lat && p.lon==b.lon}
+            if step==130 {assert p.lat==c.lat && p.lon==c.lon}
+        }
+    }
+}
+
+test "KLAS taxi accepts a fresh position without a new nose angle only on a confirmed ground track" {
+    let t=1798361742000i64
+    let first=r#"{"now":1798361742000,"ac":[{"hex":"fa0bad","lat":36.07752,"lon":-115.14333,"alt_baro":"ground","gs":12,"true_heading":90,"seen_pos":0,"t":"B738"}]}"#
+    let next=first.replace("1742000","1747000").replace("14333","14299")
+    let third=next.replace("1747000","1752000").replace("14299","14265").replace(r#""true_heading":90,"#,"")
+    let pool=FlightPool{}
+    let out=[Plane{};1]
+    assert update_flights(mut pool,first,t) && update_flights(mut pool,next,t+5000)
+    assert update_flights(mut pool,third,t+10000)
+    assert flight_points(mut out,pool,t+AIR_OBSERVATION_MS+10000)==1
+    assert out[0].ground && out[0].track==90.0 && out[0].lon== -115.14265
+    for invalid in [third.replace("14265","14333"),third.replace("B738","A320"),third.replace("14265","13999"),
+            third.replace("B738","R44"),third.replace(r#""gs":12"#,r#""gs":12,"dbFlags":1"#),
+            third.replace(r#""gs":12"#,r#""gs":12,"track":721"#),third.replace(r#""ground""#,"2150")] {
+        let other=FlightPool{}
+        assert update_flights(mut other,first,t) && update_flights(mut other,next,t+5000)
+        assert update_flights(mut other,invalid,t+10000)
+        assert other.lines[0].fixes[0].at==t+5000
+    }
+}
+
+priv fn klas_test_drop(mut pool:FlightPool,t:i64,r:ArrivalRunway) {
+    pool.tracking=true
+    pool.stamp=t
+    air_insert(mut pool,1,klas_test_fix(t-5000,klas_inbound(r,0,15.0)))
+    air_insert(mut pool,1,klas_test_fix(t,klas_inbound(r,0,20.0)))
+}
+
+test "KLAS handoff follows each supported arrival from touchdown to one parked jet" {
+    let t=1798361742000i64
+    let raw=[Plane{};48]
+    let scene=[Plane{};48]
+    let jets=[RampJet{};48]
+    for r in [ArrivalRunway.R26,ArrivalRunway.L26,ArrivalRunway.L01,ArrivalRunway.R19] {
+        let pool=FlightPool{}
+        klas_test_drop(mut pool,t,r)
+        assert pool.arrivals[0].key==1 && pool.arrivals[0].leg.runway==r
+        let dock=((klas_delay(r)+klas_dock(0)-20.0)*1000.0).to_i64()
+        let last=pool.lines[0].fixes[0].point
+        for tick in 0i64..(dock/100+20) {
+            let now=t+AIR_OBSERVATION_MS+tick*100
+            if tick%50==0 {
+                assert update_flights(mut pool,"{\"now\":${now},\"ac\":[]}",now)
+            }
+            let n=flight_points(mut raw,pool,now)
+            assert klas_traffic(mut scene,raw,n,pool,now)==1
+            let p=scene[0]
+            assert p.ground && p.opacity==256 && p.model.length==3950 && p.model.span==3580
+            assert klas_distance(p,last)<7.1
+            if tick==0 {assert p.klas_phase==.Away && n==1}
+            else {assert p.klas_phase!=.Away && p.model.quality==0 && p.paint==0}
+            if tick>16 {assert n==0}
+            if tick>50 {assert pool.lines[0].key==0}
+            let pos=apron_world(p)
+            let pan=valley_pan((2.0*pos.0-1280.0).to_i32(),(2.0*pos.1-832.0).to_i32())
+            assert camera_turns(mut jets,scene,1,now,pan,pool,true,AircraftSun{})==1
+            if tick==0 {assert jets[0].style==.Reported}
+            else {assert jets[0].style==.Model || jets[0].style==.Stand}
+            last=p
+        }
+        assert last.klas_phase==.Gate && last.speed==0.0 && klas_distance(last,gate_in(0,220.0))<0.01
+        assert jets[0].style==.Stand
+        let raster=Vec.filled(1280*832,0u32)
+        let empty=[0u64;1]
+        assert paint_apron(mut raster,jets[..1],t+dock,128,true,mut empty[..0])==0
+        let end=t+dock+AIR_OBSERVATION_MS+1369000
+        klas_expire(mut pool.arrivals,end,end-5000)
+        assert pool.arrivals[0].key==0
+    }
+}
+
+test "KLAS handoff keeps one moving airplane when the measured pair comes back" {
+    let t=1798361742000i64
+    let raw=[Plane{};48]
+    let scene=[Plane{};48]
+    let pool=FlightPool{}
+    klas_test_drop(mut pool,t,.R26)
+    assert update_flights(mut pool,r#"{"now":1798361757000,"ac":[]}"#,t+15000)
+    assert update_flights(mut pool,r#"{"now":1798361767000,"ac":[]}"#,t+25000)
+    assert pool.lines[0].key==0
+    let first=land_jet(45.0)
+    first.lat+=0.00004
+    air_insert(mut pool,1,klas_test_fix(t+25000,first))
+    assert klas_traffic(mut scene,raw,0,pool,t+30000)==1
+    pool.stamp=t+30000
+    air_insert(mut pool,1,klas_test_fix(t+30000,land_jet(50.0)))
+    assert pool.arrivals[0].resume==t+25000
+    let last=land_jet(44.5)
+    for tick in -500i64..=1200 {
+        let now=t+AIR_OBSERVATION_MS+25000+tick
+        let n=flight_points(mut raw,pool,now)
+        assert klas_traffic(mut scene,raw,n,pool,now)==1
+        let p=scene[0]
+        assert p.ground && p.opacity==256
+        assert klas_distance(p,last)<0.1 || tick== -500
+        if tick==0 {assert klas_distance(p,first)<0.001}
+        if tick>30 {assert n==1 && p.klas_phase==.Away && p.lon==raw[0].lon}
+        last=p
+    }
+}
+
+test "KLAS handoff refuses unknown paths, conflicting types, parked aircraft and stale feeds" {
+    let t=1798361742000i64
+    for k in 0i32..7 {
+        let pool=FlightPool{tracking:true,stamp:t}
+        let a=klas_test_fix(t-5000,land_jet(15.0))
+        let b=klas_test_fix(t,land_jet(20.0))
+        if k==0 {b.point.model=airframe("B77W","")}
+        if k==1 {a.point.lat+=0.0006;b.point.lat+=0.0006}
+        if k==2 {b.point.track=90.0}
+        if k==3 {b.point.ground=false}
+        if k==4 {a.point.speed=80.0}
+        if k==5 {a=klas_test_fix(t-5000,gate_in(0,220.0));b=klas_test_fix(t,gate_in(0,220.0))}
+        if k==6 {a.point.model=airframe("R44","");b.point.model=a.point.model}
+        air_insert(mut pool,1,a)
+        air_insert(mut pool,1,b)
+        assert pool.arrivals[0].key==0
+    }
+    let pool=FlightPool{}
+    klas_test_drop(mut pool,t,.R26)
+    let scene=[Plane{};48]
+    assert klas_traffic(mut scene,[],0,pool,t+AIR_REPORT_END+1)==0
+    let occupied=land_jet(21.0)
+    occupied.lamp_offset=317
+    assert klas_traffic(mut scene,[occupied],1,pool,t+19000)==1
+    assert scene[0].lamp_offset==317 && scene[0].klas_phase==.Away
+}
+
+test "KLAS handoff stays visible across the regional detail boundary with one destination" {
+    let t=1798361742000i64
+    let pool=FlightPool{}
+    klas_test_drop(mut pool,t,.R26)
+    let out=Vec.filled(1280*832,0x423b32u32)
+    let crop=KlasCrop{}
+    let jets=[RampJet{};1]
+    let pan=valley_pan(3483,784)
+    pan.road_backdrop=true
+    let n=0u64
+    let p=land_jet(20.0)
+    camera_jet(mut jets,mut n,p,pan,.Reported,0,AircraftSun{})
+    assert n==0
+    for field in [129i32,170,224,255,256,257,384,512] {
+        let x=region_origin(3483,RIDGE_LEFT,RIDGE_RIGHT,1280,field)
+        let y=region_origin(784,RIDGE_TOP,RIDGE_BOTTOM,832,field)
+        for tick in [0i64,5000,65000,201000] {
+            let now=t+AIR_OBSERVATION_MS+tick
+            pool.stamp=now
+            let clock=vegas_date(now)
+            let seen=klas_wide(mut out,mut crop,x,y,field,pool,now,now,clock,clock.sunlight)
+            assert seen==(if tick==0 {1i32} else {0})
+            let hits=0i32
+            for c in mut out {
+                if c!=0x423b32 {c=0x423b32;hits+=1}
+            }
+            assert hits>1 && hits<550
+        }
+    }
+    let now=pool.stamp+AIR_REPORT_END+1
+    let clock=vegas_date(now)
+    assert klas_wide(mut out,mut crop,0,0,256,pool,now,now,clock,0)==0
+    for c in out {assert c==0x423b32}
+}

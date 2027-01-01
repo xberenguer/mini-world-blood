@@ -13,6 +13,8 @@ const AIR_CHECK_END:i64=AIR_CHECK_MS+1600
 // the few fixes needed for playback. No callsigns, registration or disk I/O.
 @derive(Copy)
 struct Plane {
+    // Set only in the render copy of a KLAS arrival after report loss.
+    klas_phase:TurnPhase=TurnPhase.Away
     // Simulated nose slope. Reported fixes have no measured pitch.
     tilt:f64=0.0
     // Right-wing-down slope for a scheduled airborne turn. A fix has
@@ -22,13 +24,15 @@ struct Plane {
     ground:bool=false,surface_pair:bool=false,roll_in:bool=false,paint:u8=0,scheduled_paint:u8=0,lamp_offset:u16=0,model:Airframe=Airframe{}
 }
 @derive(Copy)
-struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0, roll_source:bool=false }
+struct AirFix { at:i64=0, point:Plane=Plane{}, segment:i64=0, hold:i64=0, roll_source:bool=false, taxi_source:bool=false }
 @derive(Copy)
 struct AirLine {
     key:i32=0, opening_allowed:u32=0, opening_saved:bool=false, vgt_match:bool=false, opening_other:f64= -1.0
     fixes:[AirFix;6]=[AirFix{};6]
 }
-struct FlightPool { stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48],sizes:[AirSize;96]=[AirSize{};96] }
+struct FlightPool {
+    arrivals:[KlasArrival;4]=[KlasArrival{};4]
+    stamp:i64=0, tracking:bool=false, lines:[AirLine;48]=[AirLine{};48],sizes:[AirSize;96]=[AirSize{};96] }
 
 fn air_number(row:std.json.DocNode,field:str)->f64 {
     let .Some(v)=row.get(field) else {return -9999999.0}
@@ -203,13 +207,20 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
     // interpolation by at most 4% and still reach the next fix on time.
     let lag=std.num.max(0i64,now-AIR_OBSERVATION_MS-last.at)
     let split=line.key==0 || lag>std.num.min(40i64,dt/25)
+    let point=fix.point
+    if point.ground && !air_angle(point.track) && !air_angle(review.heading) {
+        if split {return false}
+        point.track=klas_taxi_angle(last,point,dt,review)
+        if !air_angle(point.track) {return false}
+    }
     if !split && dt>11000 {
         // Never rewind a tail, extend an opening singleton or discard the
         // first fix of a new segment when a longer join is unsafe.
         split=dt>AIR_OBSERVATION_MS || lag>0 || last.at==last.segment ||
-            !air_runway_span(last.point,fix.point,dt,review)
+            (!air_runway_span(last.point,point,dt,review) &&
+                !klas_taxi_span(line.fixes[2],last,point,dt,review))
+        if split && !air_angle(fix.point.track) && !air_angle(review.heading) {return false}
     }
-    let point=fix.point
     let model=point.model
     // A VGT touchdown or liftoff needs two fresh, compatible civil
     // reports. Leave other airborne pairs and KLAS unchanged.
@@ -277,6 +288,10 @@ priv fn air_receive_checked(mut flights:FlightPool,key:i32,fix:AirFix,now:i64,re
         // Also check any raw ground course against the selected heading.
         line.fixes[1].point.roll_in=air_low_roll(line.fixes[2],last,line.fixes[0],fix.point,now,review)
     }
+    line.fixes[0].taxi_source=line.fixes[0].roll_source ||
+        (!split && last.taxi_source && review.saved && !review.restricted &&
+            point.model==fix.point.model && on_airfield(point.lat,point.lon))
+    klas_receive(mut flights.arrivals,line,slot,now,review.restricted)
     flights.lines[slot]=line
     true
 }
@@ -297,6 +312,7 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let .Some(item)=shapes.next(rows) else {break}
         if !item.is_object() || item.len()==0 {return false}
     }
+    klas_expire(mut flights.arrivals,stamp,flights.stamp)
     flights.stamp=stamp
     for line in mut flights.lines {
         if line.key!=0 && line.fixes[0].at<stamp-AIR_POOL_MS {line=AirLine{}}
@@ -314,11 +330,15 @@ fn update_flights(mut flights:FlightPool,raw:str,now:i64)->bool {
         let track=air_number(row,"track")
         let heading=air_number(row,"true_heading")
         let course=air_angle(track)
-        if !course && !air_angle(heading) {continue}
         let age=air_number(row,"seen_pos")
         // Surface reports usually omit track, even while moving. Prefer
         // true heading to ground track, especially during pushback.
         let ground=report_text(row,"alt_baro")=="ground"
+        if !course && !air_angle(heading) {
+            if !ground {continue}
+            if row.get("track") is .Some(v) && !v.is_null() {continue}
+            if row.get("true_heading") is .Some(v) && !v.is_null() {continue}
+        }
         let category=report_text(row,"category")
         let code=report_text(row,"t")
         // Explicit surface vehicles and obstacles can arrive with a
@@ -403,6 +423,13 @@ fn flight_points(mut out:[Plane],flights:FlightPool,now:i64)->i32 {
             // Search newest first. Within an interval the fade is full.
             // Beyond a segment, only its final pair can produce a tail.
             let appear=lamp_fade(std.num.min(t-a.segment,1000).to_i32(),1000)
+            // A returning pair takes over a fully visible modeled jet.
+            // A normal opening fade would leave its initial frames blank.
+            if appear<256 {
+                for arrival in flights.arrivals {
+                    if arrival.key==line.key && arrival.resume==a.segment {appear=256;break}
+                }
+            }
             let fade=lamp_fade((b.at+1600-t).to_i32(),1600)
             let opacity=appear*fade/256
             if opacity<=0 {break}

@@ -1,0 +1,244 @@
+namespace projector
+
+// Both the normal offline schedule and the optional end of a measured
+// landing use the same pavement, turn tangents, holds and dock times.
+fn klas_delay(runway:ArrivalRunway)->f64 {
+    match runway {.R26=>0.0,.L26=>A5_DELAY,.L01=>M_DELAY,.R19=>Y_DELAY}
+}
+
+fn klas_dock(slot:i32)->f64 {
+    [220i32,234,218,316][slot.to_u64()].to_f64()
+}
+
+fn klas_inbound(runway:ArrivalRunway,slot:i32,sec:f64)->Plane {
+    let incoming=sec-klas_delay(runway)
+    if incoming>=156.0 {return gate_in(slot,std.f64.min(incoming,klas_dock(slot)))}
+    match runway {
+        .R26=>land_jet(sec),.L26=>parallel_arrival(sec),
+        .L01=>south_arrival(sec),.R19=>arrival_19r(sec)
+    }
+}
+
+// A candidate is kept only in the current in-memory feed. It carries
+// the aircraft size and the last measured pose, no individual paint.
+@derive(Copy)
+struct KlasLeg {
+    at:i64=0, runway:ArrivalRunway=ArrivalRunway.R26, sec:f64=0.0
+    from:Plane=Plane{}, anchor:Plane=Plane{}
+}
+
+@derive(Copy)
+struct KlasArrival {
+    key:i32=0, leg:KlasLeg=KlasLeg{}
+    // The original segment can still be on screen when a replacement
+    // pair arrives. Keep its route up to the first returning position.
+    prior:KlasLeg=KlasLeg{}, resume:i64=0, target:Plane=Plane{}, blend:i64=0
+}
+
+// Work only at packet receipt. A coarse pass covers the curved exits
+// and the shared taxiway, then narrow the interval on the chosen path.
+// Never assign a route based on proximity to the airport alone.
+priv fn klas_match(p:Plane,slot:i32,runway:ArrivalRunway)->KlasLeg {
+    let end=klas_delay(runway)+klas_dock(slot)
+    let best=1000000.0
+    let sec=0.0
+    let s=KLAS_TOUCHDOWN.to_f64()
+    while s<=end {
+        let q=klas_inbound(runway,slot,s)
+        let d=klas_distance(p,q)
+        if d<best && klas_angle_gap(p.track,q.track)<38.0 {
+            best=d
+            sec=s
+        }
+        s+=if s<60.0 {1.0} else {2.0}
+    }
+    if best>55.0 {return KlasLeg{}}
+    let lo=std.f64.max(KLAS_TOUCHDOWN.to_f64(),sec-2.0)
+    let hi=std.f64.min(end,sec+2.0)
+    for _ in 0i32..16 {
+        let a=lo+(hi-lo)/3.0
+        let b=hi-(hi-lo)/3.0
+        if klas_distance(p,klas_inbound(runway,slot,a))<=klas_distance(p,klas_inbound(runway,slot,b)) {hi=b}
+        else {lo=a}
+    }
+    let at=(lo+hi)*0.5
+    let anchor=klas_inbound(runway,slot,at)
+    let limit=if at>=156.0+klas_delay(runway) {8.0} else if anchor.speed>35.0 {22.86} else {14.0}
+    if klas_distance(p,anchor)>limit || klas_angle_gap(p.track,anchor.track)>28.0 ||
+        std.f64.abs(p.speed-anchor.speed)>10.0+0.34*anchor.speed {return KlasLeg{}}
+    KlasLeg{sec:at,runway:runway,anchor:anchor}
+}
+
+// Only public narrowbodies that fit the existing four leads qualify.
+// A first pair must show forward progress on a modeled inbound path.
+// Exclude departures, a lone ground point, pushbacks and parked jets.
+priv fn klas_admit(a:AirFix,b:AirFix,existing:bool)->bool {
+    let p=a.point
+    let q=b.point
+    if !q.ground || !b.taxi_source || p.model!=q.model || q.model.form!=.Swept ||
+        q.model.length<3300 || q.model.length>4451 || q.model.span>3600 ||
+        q.speed>170.0 || a.segment!=b.segment {return false}
+    if existing {return true}
+    if p.speed<3.0 || q.speed<1.0 || p.speed>180.0 || !a.taxi_source {return false}
+    if !p.ground && (p.speed<70.0 || q.speed<35.0 ||
+        p.feet<airport_level(p.lon)-700.0 || p.feet>airport_level(p.lon)+500.0) {return false}
+    if q.speed>=35.0 && (light_runway(q,true)<0 || q.speed>p.speed-2.0) {return false}
+    let dx=(q.lon-p.lon)*90000.0
+    let dy=(q.lat-p.lat)*111000.0
+    let d=klas_distance(p,q)
+    let expected=(b.at-a.at).to_f64()*0.000257222*(p.speed+q.speed)
+    if d<5.0 || std.f64.abs(d-expected)>10.0+0.30*expected {return false}
+    let angle=bearing_blend(p.track,q.track,0.5)*std.f64.PI/180.0
+    dx*std.f64.sin(angle)+dy*std.f64.cos(angle)>0.91*d
+}
+
+// Keep the previous measured position exactly at the transfer. Shed
+// the small registration residual gently, without a lateral snap.
+fn klas_leg_plane(leg:KlasLeg,slot:i32,t:i64)->Plane {
+    let elapsed=(t-leg.at).to_f64()/1000.0
+    let end=klas_delay(leg.runway)+klas_dock(slot)
+    let s=leg.sec+elapsed
+    let p=klas_inbound(leg.runway,slot,s)
+    let k=roof_curve(std.f64.min(1.0,elapsed/7.0))
+    p.lat+=(leg.from.lat-leg.anchor.lat)*(1.0-k)
+    p.lon+=(leg.from.lon-leg.anchor.lon)*(1.0-k)
+    p.feet=airport_level(p.lon)
+    p.track=bearing_blend(leg.from.track,p.track,k)
+    p.speed=leg.from.speed+(p.speed-leg.from.speed)*k
+    p.model=leg.from.model
+    p.model.quality=0
+    p.lamp_offset=leg.from.lamp_offset
+    p.klas_phase=if s>=end {TurnPhase.Gate} else if p.speed>=35.0 {TurnPhase.Landing} else {TurnPhase.TaxiIn}
+    // Use the shortest modeled stand visit. Do not launch an unverified
+    // departure across live runway traffic after the visit ends.
+    p.opacity=lamp_fade(std.f64.max(0.0f64,std.f64.min(8000.0,(end+1368.0-s)*1000.0)).to_i32(),8000)
+    p
+}
+
+// A four-slot reservation is independent of the six-position report
+// window. Reclaim the latter on time even while the amber jet is taxiing.
+fn klas_expire(mut arrivals:[KlasArrival],stamp:i64,prior:i64) {
+    for i in 0u64..arrivals.len() {
+        let a=arrivals[i]
+        if a.key==0 {continue}
+        let end=klas_delay(a.leg.runway)+klas_dock(i.to_i32())+1368.0-a.leg.sec
+        if (prior>0 && stamp-prior>AIR_POOL_MS) ||
+            (a.leg.at==0 && stamp>a.resume+AIR_POOL_MS) ||
+            (a.leg.at>0 && stamp>a.leg.at+AIR_OBSERVATION_MS+(end*1000.0).to_i64()) {
+            arrivals[i]=KlasArrival{}
+        }
+    }
+}
+
+priv fn klas_route(p:Plane,slot:i32,prior:KlasLeg)->KlasLeg {
+    if prior.at>0 {
+        let leg=klas_match(p,slot,prior.runway)
+        if leg.sec>0.0 {return leg}
+    }
+    let leg=KlasLeg{}
+    let best=1000.0
+    for r in [ArrivalRunway.R26,ArrivalRunway.L26,ArrivalRunway.L01,ArrivalRunway.R19] {
+        let candidate=klas_match(p,slot,r)
+        if candidate.sec==0.0 {continue}
+        let d=klas_distance(p,candidate.anchor)
+        if d<best {best=d;leg=candidate}
+    }
+    leg
+}
+
+fn klas_receive(mut arrivals:[KlasArrival],line:AirLine,index:u64,now:i64,restricted:bool) {
+    let a=line.fixes[1]
+    let b=line.fixes[0]
+    let slot=arrivals.len()
+    for i in 0u64..arrivals.len() {
+        if arrivals[i].key==line.key {slot=i;break}
+        if arrivals[i].key==0 && slot==arrivals.len() {slot=i}
+    }
+    if slot==arrivals.len() {return}
+    let state=arrivals[slot]
+    if restricted {
+        if state.key==line.key {arrivals[slot]=KlasArrival{}}
+        return
+    }
+    // A single returning fix does not draw a second airplane.
+    if b.segment==b.at {return}
+    let old=state.leg
+    let same=old.at>0 && old.at==a.at
+    if old.at>0 && !same {
+        state.prior=old
+        state.resume=a.at
+        state.target=a.point
+        state.blend=std.num.clamp(a.at+AIR_OBSERVATION_MS-now,0i64,7000i64)
+    }
+    state.leg=KlasLeg{}
+    if klas_admit(a,b,same) {
+        let leg=klas_route(b.point,slot.to_i32(),old)
+        if leg.sec>0.0 {
+            leg.at=b.at
+            leg.from=b.point
+            leg.from.paint=0
+            leg.from.lamp_offset=((317*index)%1200).to_u16()
+            state.key=line.key
+            state.leg=leg
+        }
+    }
+    if state.resume>0 && now>=state.resume+AIR_OBSERVATION_MS+1000 {
+        state.resume=0
+        state.prior=KlasLeg{}
+        state.target=Plane{}
+    }
+    if state.leg.at==0 && state.resume==0 {state=KlasArrival{}}
+    arrivals[slot]=state
+}
+
+priv fn klas_rejoin(mut p:Plane,a:KlasArrival,t:i64,slot:i32) {
+    if a.blend<=0 || a.resume-t>=a.blend || !a.target.ground || a.target.model!=a.prior.from.model {return}
+    let end=klas_leg_plane(a.prior,slot,a.resume)
+    // Large disagreements defer to the next measured pair. Do not drag
+    // the model through buildings or between parallel runways.
+    if klas_distance(end,a.target)>std.f64.min(28.0,a.blend.to_f64()*0.005) ||
+            klas_angle_gap(end.track,a.target.track)>38.0 {return}
+    let k=roof_curve(1.0-(a.resume-t).to_f64()/a.blend.to_f64())
+    p.lat+=(a.target.lat-end.lat)*k
+    p.lon+=(a.target.lon-end.lon)*k
+    p.feet=airport_level(p.lon)
+    p.track=bearing_blend(p.track,a.target.track,k)
+}
+
+// Compose a separate render list. Keep flight_points and the host feed
+// counters measured-only. A slot's lamp offset is unique while its line
+// is occupied, but can be reused after expiry. Resolve the key again.
+fn klas_traffic(mut out:[Plane],points:[Plane],count:i32,pool:FlightPool,now:i64)->i32 {
+    let n=std.num.min(std.num.min(points.len(),out.len()),std.num.max(0,count).to_u64())
+    for i in 0u64..n {out[i]=points[i]}
+    if airport_mode(pool,now)!=.Reports {return n.to_i32()}
+    let t=now-AIR_OBSERVATION_MS
+    for i in 0u64..pool.arrivals.len() {
+        let a=pool.arrivals[i]
+        if a.key==0 {continue}
+        let returning=a.resume>0 && t<=a.resume
+        let leg=if returning {a.prior} else {a.leg}
+        if leg.at==0 || t<=leg.at {continue}
+        let match_index=n
+        for j in 0u64..pool.lines.len() {
+            if pool.lines[j].key!=a.key {continue}
+            for k in 0u64..n {
+                if out[k].klas_phase==.Away && out[k].lamp_offset==((317*j)%1200).to_u16() {match_index=k;break}
+            }
+            break
+        }
+        if match_index==out.len() {continue}
+        let p=klas_leg_plane(leg,i.to_i32(),t)
+        if p.opacity<=0 {continue}
+        if returning {klas_rejoin(mut p,a,t,i.to_i32())}
+        // Another measured ground aircraft has priority at a busy lead.
+        let clear=true
+        for j in 0u64..n {
+            if j!=match_index && out[j].ground && klas_distance(p,out[j])<41.0 {clear=false;break}
+        }
+        if !clear {continue}
+        out[match_index]=p
+        if match_index==n {n+=1}
+    }
+    n.to_i32()
+}

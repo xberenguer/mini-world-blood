@@ -1,0 +1,57 @@
+namespace projector
+
+fn klas_angle_gap(a:f64,b:f64)->f64 {
+    let diff=std.f64.abs(a-b)
+    std.f64.min(diff,360.0-diff)
+}
+
+fn klas_distance(a:Plane,b:Plane)->f64 {
+    let dx=(b.lon-a.lon)*90000.0
+    let dy=(b.lat-a.lat)*111000.0
+    std.f64.sqrt(dx*dx+dy*dy)
+}
+
+// A missing angle can accompany a fresh surface position. Only an
+// established, continuously identified KLAS airplane can use its last
+// orientation at a stop or a short, consistent measured displacement.
+// Never admit a heading-free first pair, a reversal or an airborne fix.
+fn klas_taxi_angle(last:AirFix,q:Plane,dt:i64,review:AirReview)->f64 {
+    let p=last.point
+    if last.at==last.segment || !last.taxi_source || !p.ground || !q.ground ||
+        review.restricted || review.unresolved || p.model!=q.model ||
+        !on_airfield(q.lat,q.lon) || dt>AIR_OBSERVATION_MS ||
+        p.speed>35.0 || q.speed>35.0 {return -1.0}
+    let distance=klas_distance(p,q)
+    let expected=0.000257222*dt.to_f64()*(p.speed+q.speed)
+    if std.f64.abs(distance-expected)>6.0+0.3*expected {return -1.0}
+    if distance<6.0 {return p.track}
+    let bearing=std.f64.atan2((q.lon-p.lon)*90000.0,(q.lat-p.lat)*111000.0)*180.0/std.f64.PI
+    if bearing<0.0 {bearing+=360.0}
+    if klas_angle_gap(p.track,bearing)>40.0 {return -1.0}
+    bearing
+}
+
+// The longer playback window also fits one missed surface update on
+// exit curves, the apron and at a hold. Bound both the path length and
+// the direction of travel. A fast roll still needs the runway tests.
+fn klas_taxi_span(prev:AirFix,last:AirFix,q:Plane,dt:i64,review:AirReview)->bool {
+    let p=last.point
+    if !last.taxi_source || !p.ground || !q.ground || !on_airfield(q.lat,q.lon) ||
+        review.restricted || review.unresolved || p.model!=q.model ||
+        prev.segment!=last.segment || p.speed>35.0 || q.speed>35.0 ||
+        std.f64.abs(prev.point.speed-p.speed)>6.0+0.004*(last.at-prev.at).to_f64() {return false}
+    let angle=if review.heading>=0.0 && review.heading<=360.0 {review.heading} else {q.track}
+    if angle<0.0 || angle>360.0 || klas_angle_gap(p.track,angle)>105.0 {return false}
+    let distance=klas_distance(p,q)
+    let expected=0.000257222*dt.to_f64()*(p.speed+q.speed)
+    if distance>190.0 || std.f64.abs(distance-expected)>9.0+0.30*expected {return false}
+    if distance<6.0 {return klas_angle_gap(p.track,angle)<=20.0}
+    let bearing=std.f64.atan2((q.lon-p.lon)*90000.0,(q.lat-p.lat)*111000.0)*180.0/std.f64.PI
+    if bearing<0.0 {bearing+=360.0}
+    if q.track>=0.0 && q.track<=360.0 && klas_angle_gap(q.track,angle)>30.0 {return false}
+    if klas_angle_gap(bearing,bearing_blend(p.track,angle,0.5))>26.0 {return false}
+    // Reject a long chord across a sharp corner or the edge of the field.
+    let turn=klas_angle_gap(p.track,angle)
+    if turn*distance>8000.0 {return false}
+    on_airfield((p.lat+q.lat)*0.5,(p.lon+q.lon)*0.5)
+}
