@@ -1,0 +1,72 @@
+namespace projector
+
+// The southern porch lies beyond the lodge mask. Cull against the walk
+// itself, including the head and the neighbouring fractional samples.
+fn bass_walk_visible(p:Pan)->bool {
+    p.valley && p.x>5497-2560 && p.x<5589 && p.y>4556-1664 && p.y<4589
+}
+
+// Conservative overlap of the resort and store hours. Shorten the
+// illustrative window on dates with variable hours. See BASSWALK.md.
+priv fn bass_walk_hours(t:VegasTime)->bool {
+    if t.month==12 && t.day==25 {return false}
+    let short=(t.month==12 && (t.day==24 || t.day==31)) || (t.month==1 && t.day==1) ||
+        (t.month==11 && t.weekday==4 && t.day>=22 && t.day<=28)
+    let open=if t.weekday==0 {10i32} else {9}
+    let close=if short {17i32} else if t.weekday==0 {19} else {21}
+    t.hour>=open && t.hour<close
+}
+
+// One modeled customer at most. Both walks use the same clothing and
+// pace, with an indoor gap. Selected civil time also works on a seek.
+priv fn bass_walk_time(t:VegasTime,now:i64)->(i32,i32) {
+    if !bass_walk_hours(t) {return ( -1,0)}
+    let seed=grain(t.year*512+t.month*32+t.day,t.hour*3+t.minute/20)
+    if seed%5==0 {return ( -1,0)}
+    let local=(minute_ms(t,now)%1200000).to_i32()
+    let arrive=20000+1000*(seed%231)
+    let leave=665000+1000*(seed/7%343)
+    let span=116000+1000*(seed/23%19)
+    let age=if local<leave {local-arrive} else {span-(local-leave)}
+    if age<0 || age>span {return ( -1,0)}
+    ((age.to_i64()*125000/span.to_i64()).to_i32(),seed)
+}
+
+// Nominal metres from silver_origin. Follow 1374235971 in reverse
+// then the eastern bend on 1374235970 to node 12723974645. Stay on
+// the store side of the crossing. The remaining walk follows the pale
+// apron in USDA NAIP 126221 (2024-05-16) to the south entry bridge.
+// Geometry © OpenStreetMap contributors, ODbL 1.0.
+priv fn bass_walk_path(age:i32)->MapPin {
+    // Rest near the displays, about 100 m along the path. Split the
+    // first leg at the sidewalk junction to fit traced_walk's 8 spans.
+    let d=100.19*valley_stride(age,76000)
+    let en=if d<56.28 {
+        traced_walk([9.9f64,-70.0, 17.3,-77.9, 19.3,-81.5, 22.1,-92.9,
+            22.8,-105.1, 22.0,-111.0, 20.1,-115.5, 16.0,-120.6],d/56.28)
+    } else if age<76000 {
+        traced_walk([16.0f64,-120.6, 19.6,-123.2, 20.0,-126.3, 20.1,-128.9,
+            22.5,-132.5, 21.9,-135.0, 27.4,-132.3, 37.0,-133.7, 47.7,-136.3],(d-56.28)/43.91)
+    } else {
+        traced_walk([47.7f64,-136.3, 57.8,-140.1, 68.5,-145.7, 80.5,-148.3,
+            90.1,-147.9, 95.5,-143.2, 96.8,-138.4],valley_stride(age-81000,44000))
+    }
+    MapPin{x:en.0,y:en.1}
+}
+
+fn bass_walk_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:SilverSite,p:Pan,
+        clock:DistrictClock,t:VegasTime,level:i32) {
+    if !bass_walk_visible(p) || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let (age,seed)=bass_walk_time(t,clock.now)
+    if age<=0 || age>=125000 {return}
+    let power=valley_dry(clock.sky)*lamp_fade(std.num.min(age,125000-age),2800)/256
+    if power<=0 {return}
+    let q=bass_walk_path(age)
+    let coat=[0x87b6bau32,0xca8357,0x9baea2,0xcfa56c]
+    let color=coat[(seed%4).to_u64()]
+    let ink=sun_pixel(color,ink_tone(color,144),sky_bands(level))
+    let feet=silver_point(q.x,q.y,0.0)
+    let head=silver_point(q.x,q.y,1.65)
+    silver_mark(mut pix,mut keys,mut tiles,site,p,feet,.Empty,0x252331,power*7/8)
+    silver_pin(mut pix,mut keys,mut tiles,site,p,head,.Empty,ink,power*7/8)
+}

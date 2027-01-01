@@ -1,0 +1,90 @@
+namespace projector
+
+// Tailgate Beach Club, Monday 25 January 2027, noon PST. Only doors
+// are published. Two brief walks on the west deck are modeled.
+// See docs/TAILGATEDECK.md for the survey and the limits of this cue.
+const TAILGATE_DOORS:i64=1800907200000
+
+@derive(Copy,Eq)
+struct TailgateDeck {age:i32=0,power:i32=0,second:bool=false}
+
+priv fn tailgate_deck_time(t:VegasTime,ms:i64,sky:Conditions)->TailgateDeck {
+    if ms<TAILGATE_DOORS || ms>=TAILGATE_DOORS+124000 || t.daylight<=0 {return TailgateDeck{}}
+    let elapsed=(ms-TAILGATE_DOORS).to_i32()
+    let second=elapsed>=116000
+    let age=if second {elapsed-116000} else {elapsed}
+    let span=if second {8000i32} else {7000}
+    if age>=span {return TailgateDeck{}}
+    let edge=lamp_fade(std.num.min(age,span-age),900)
+    let power=edge*valley_dry(sky)/256*t.daylight/256
+    if power<=0 {return TailgateDeck{}}
+    TailgateDeck{age:age,power:power,second:second}
+}
+
+// Exactly the local south survey, including the edge of the separate
+// club pool. A change here requires a new deck and occlusion check.
+@overflow(wrap)
+priv fn tailgate_deck_registered(dark:[u32])->bool {
+    if dark.len()!=SOUTH_SIZE {return false}
+    let h=14695981039346656037u64
+    for y in 1083i32..1089 {
+        let a=(y*MAP_W+1515-MAP_LEFT).to_u64()
+        for c in dark[a..a+8] {h=(h^(c&0xffffff).to_u64())*1099511628211}
+    }
+    // Both material exports. ULN1 changes none of these 48 samples.
+    surface_matches(h,0x975e237fd2831c7a,0xfba48de4201a5d49)
+}
+
+fn tailgate_deck_view(dark:[u32],p:Pan,t:VegasTime,clock:DistrictClock)->TailgateDeck {
+    if !p.extended || p.x>3038 || p.x<=3033-2560 || p.y>2174 || p.y<=2170-1664 {return TailgateDeck{}}
+    let w=tailgate_deck_time(t,clock.now,clock.sky)
+    if w.power==0 || !tailgate_deck_registered(dark) {return TailgateDeck{}}
+    w
+}
+
+// Doubled world samples. Bend across the pale strip west of 128158102,
+// clear of the covered perimeter and the pool. USDA NAIP 126219 and
+// geometry (c) OpenStreetMap contributors, ODbL 1.0.
+priv fn tailgate_deck_path(w:TailgateDeck)->MapPin {
+    let u=if w.second {1.0-valley_stride(w.age,8000)} else {valley_stride(w.age,7000)}
+    MapPin{x:3033.5+4.5*u,y:2170.85+u*(0.5+1.75*u)}
+}
+
+// Check each fractional contribution against the dry, open samples.
+priv fn tailgate_deck_open(x:i32,y:i32)->bool {
+    if y==2170 {return x>=3033 && x<=3036}
+    if y==2171 {return x>=3033 && x<=3037}
+    if y==2172 {return x>=3035 && x<=3038}
+    if y==2173 {return x>=3036 && x<=3038}
+    y==2174 && x==3038
+}
+
+priv fn tailgate_deck_tap(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        x:f64,y:f64,color:u32,alpha:i32) {
+    let a=x.to_i32()
+    let b=y.to_i32()
+    let u=((x-a.to_f64())*256.0).to_i32()
+    let v=((y-b.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        for i in 0i32..2 {
+            if !tailgate_deck_open(a+i,b+j) {continue}
+            // Same fractional coverage curve as symphony_tap. Keep the
+            // shoulder visible as it straddles a character boundary.
+            let weight=(if i==0 {256-u} else {u})*(if j==0 {256-v} else {v})/256
+            let cover=std.num.min(256,weight*(432-weight*176/256)/256)
+            let dose=(cover*alpha+128)/256
+            if dose>0 {hotel_dot(mut pix,mut keys,mut tiles,a+i-p.x,b+j-p.y,color,dose.to_u32())}
+        }
+    }
+}
+
+fn tailgate_deck_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,w:TailgateDeck) {
+    if w.power<=0 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    let q=tailgate_deck_path(w)
+    let coat=if w.second {0x643f33u32} else {0x2d4557}
+    let gain=w.power*7/8
+    tailgate_deck_tap(mut pix,mut keys,mut tiles,p,q.x,q.y,0x272b31,gain)
+    for side in [ -0.20f64,0.20] {
+        tailgate_deck_tap(mut pix,mut keys,mut tiles,p,q.x+side,q.y-0.80,coat,gain)
+    }
+}

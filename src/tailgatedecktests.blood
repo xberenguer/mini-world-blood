@@ -1,0 +1,122 @@
+namespace projector
+
+test "Tailgate doors are a single Pacific noon with two short walks and a quiet interval" {
+    let start=TAILGATE_DOORS
+    let t=vegas_date(start)
+    assert t.year==2027 && t.month==1 && t.day==25 && t.weekday==1
+    assert t.offset== -480 && t.hour==12 && t.minute==0 && t.second==0
+    let dry=Conditions{}
+    for ms in [start-86400000+3500,start-1,start,start+7000,start+60000,start+116000,
+            start+124000,start+16200000,start+86400000+3500,start+31536000000+3500] {
+        assert tailgate_deck_time(vegas_date(ms),ms,dry)==TailgateDeck{}
+    }
+    for delta in [0i64,116000] {
+        let a=start+delta
+        let b=if delta==0 {a+7000} else {a+8000}
+        assert tailgate_deck_time(t,a+450,dry).power==128
+        assert tailgate_deck_time(t,b-450,dry).power==128
+        let ms=(a+b)/2
+        let w=tailgate_deck_time(t,ms,dry)
+        assert w.power==256 && w.second==(delta>0) && w.age==(ms-a).to_i32()
+        assert tailgate_deck_time(t,ms,Conditions{rain:true}).power==0
+        assert tailgate_deck_time(t,ms,Conditions{storm:true}).power==0
+        assert tailgate_deck_time(t,ms,Conditions{interpolated:true,wet:128,storm_light:32}).power==128
+        assert tailgate_deck_time(VegasTime{},ms,dry).power==0
+        assert tailgate_deck_view([],valley_pan(1666,1366),t,DistrictClock{now:ms,phase:0}).power==0
+        assert tailgate_deck_time(vegas_date(ms),ms,dry)==w
+    }
+}
+
+test "Tailgate guests follow the same short dry bend in opposite directions" {
+    let count=0i32
+    for y in 2169i32..2176 {
+        for x in 3032i32..3040 {
+            if tailgate_deck_open(x,y) {count+=1}
+        }
+    }
+    assert count==17 && !tailgate_deck_open(3034,2172) && !tailgate_deck_open(3038,2170)
+    for second in [false,true] {
+        let w=TailgateDeck{second:second,power:256}
+        let steps=if second {80i32} else {70}
+        let prev=tailgate_deck_path(w)
+        let length=0.0f64
+        for i in 1i32..=steps {
+            w.age=i*100
+            let q=tailgate_deck_path(w)
+            let x=std.f64.round(q.x).to_i32()
+            assert tailgate_deck_open(x,std.f64.round(q.y).to_i32())
+            assert tailgate_deck_open(x,std.f64.round(q.y-0.80).to_i32())
+            let dx=(q.x-prev.x)*0.5
+            let dy=(q.y-prev.y)*0.5
+            let d=std.f64.sqrt(valley_road_dot(dx,dy,dx,dy))
+            assert d<0.15 && (dx<0.0)==second
+            length+=d
+            prev=q
+        }
+        assert length>7.25 && length<7.40
+    }
+}
+
+test "Tailgate marks only dry world samples and moves between printable cells" {
+    let base=0xb19584u32
+    let pix=Vec.filled(2560*1664,base)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let p=valley_pan(1666,1366)
+    clear_damage(mut keys)
+    tailgate_deck_draw(mut pix,mut keys,mut tiles,p,TailgateDeck{})
+    assert tiles==0
+    let t=vegas_date(TAILGATE_DOORS)
+    let first=tailgate_deck_time(t,TAILGATE_DOORS+1000,Conditions{})
+    let last=tailgate_deck_time(t,TAILGATE_DOORS+6000,Conditions{})
+    for w in [first,last] {
+        let reference=[0u32;30]
+        for pan in [p,valley_pan(1667,1366),valley_pan(1666,1367),valley_pan(1667,1367)] {
+            tiles=0
+            clear_damage(mut keys)
+            tailgate_deck_draw(mut pix,mut keys,mut tiles,pan,w)
+            assert tiles!=0
+            let touched=0i32
+            for y in 2169i32..2176 {
+                for x in 3032i32..3040 {
+                    let u=x-pan.x
+                    let v=y-pan.y
+                    let k=(v*2560+u).to_u64()
+                    let c=pix[k]
+                    if c!=base {
+                        assert tailgate_deck_open(x,y)
+                        assert keys[(512*((v+1)/7)+u/5).to_u64()]==0
+                        touched+=1
+                    }
+                    if x>=3033 && x<=3038 && y>=2170 && y<=2174 {
+                        let i=((y-2170)*6+x-3033).to_u64()
+                        if pan.x==p.x && pan.y==p.y {reference[i]=c}
+                        else {assert reference[i]==c}
+                    }
+                    pix[k]=base
+                }
+            }
+            assert touched>0 && touched<=8
+        }
+        clear_damage(mut keys)
+        tailgate_deck_draw(mut pix,mut keys,mut tiles,p,w)
+        ascii_finish(mut pix,keys)
+        let ink=0i32
+        for y in 804i32..811 {
+            for x in 1365i32..1375 {
+                let k=(y*2560+x).to_u64()
+                if pix[k]!=base {
+                    assert (x<1370)==(w.age==1000)
+                    ink+=1
+                }
+                pix[k]=base
+            }
+        }
+        assert ink>0
+    }
+    let second=tailgate_deck_time(t,TAILGATE_DOORS+120000,Conditions{})
+    clear_damage(mut keys)
+    tailgate_deck_draw(mut pix,mut keys,mut tiles,p,second)
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
