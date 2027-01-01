@@ -48,32 +48,87 @@ priv fn district_room(o:DistrictOpening,now:i64,quiet:i32)->i32 {
     active*strength*(256-quiet*3/4)/65536
 }
 
+@derive(Copy)
+struct DistrictInk {c:u32=0,alpha:i32=0}
+
+priv fn district_ink(o:DistrictOpening,now:i64,dark:i32,quiet:i32)->DistrictInk {
+    let c=0u32
+    let alpha=0i32
+    if o.style==1 || o.style==2 {
+        if dark==0 {return DistrictInk{}}
+        alpha=district_room(o,now,quiet)*dark/256
+        c=if o.seed%9==0 {0x9ab2c1} else if o.seed%4==1 {0xe2c396} else {0xe2a75e}
+    } else if o.style==3 {
+        c=0xf2e2c7
+        alpha=156+dark/5
+    } else if o.style==4 {
+        c=twilight(0xe7ba73,0x865e39,dark.to_u32())
+        alpha=137
+    } else if o.style==5 {
+        c=twilight(0xd9ac67,0x886942,dark.to_u32())
+        alpha=104
+    }
+    DistrictInk{c:c,alpha:alpha}
+}
+
+priv fn district_quiet(t:VegasTime)->i32 {
+    let minute=t.hour*60+t.minute
+    lamp_fade(minute,195)*(256-lamp_fade(minute-360,100))/256
+}
+
 fn district_glass_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,b:DistrictBlock,p:Pan,
         now:i64,t:VegasTime,level:i32) {
     if pix.len()!=2560*1664 || keys.len()<512*238 || !district_glass_visible(p,b) {return}
     let dark=256-std.num.clamp(level/256,0,256)
-    let minute=t.hour*60+t.minute
-    let quiet=lamp_fade(minute,195)*(256-lamp_fade(minute-360,100))/256
+    let quiet=district_quiet(t)
     for o in b.openings {
         let x=o.x-p.x
         let y=o.y-p.y
         if x<0 || x>=2560 || y<0 || y>=1664 {continue}
-        let c=0u32
-        let alpha=0i32
-        if o.style==1 || o.style==2 {
-            if dark==0 {continue}
-            alpha=district_room(o,now,quiet)*dark/256
-            c=if o.seed%9==0 {0x9ab2c1} else if o.seed%4==1 {0xe2c396} else {0xe2a75e}
-        } else if o.style==3 {
-            c=0xf2e2c7
-            alpha=156+dark/5
-        } else if o.style==4 {
-            c=twilight(0xe7ba73,0x865e39,dark.to_u32())
-            alpha=137
-        } else if o.style==5 {
-            c=twilight(0xd9ac67,0x886942,dark.to_u32())
-            alpha=104
-        }
-        if alpha>0 {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,alpha.to_u32())}
+        let ink=district_ink(o,now,dark,quiet)
+        if ink.alpha>0 {hotel_dot(mut pix,mut keys,mut tiles,x,y,ink.c,ink.alpha.to_u32())}
     }
+}
+
+// One opening occupies a square of 64 x 64 region ticks. Integrate the
+// clipped area at this zoom. No cached travel page owns these windows.
+// Using the exact left and top edges also handles odd pans across a page.
+priv fn district_wide_dot(mut out:[u32],q:StripLens,u:i32,v:i32,ink:DistrictInk) {
+    let x=(u-2*VALLEY_TILE_LEFT)*64-q.x
+    let y=(v-2*VALLEY_TILE_TOP)*64-q.y
+    if x<= -64 || y<= -64 || x>=1280*q.n || y>=832*q.n || ink.alpha<=0 {return}
+    let area=q.n*q.n
+    if ink.alpha*4096<area/2 {return}
+    let left=std.num.max(x,0)/q.n
+    let top=std.num.max(y,0)/q.n
+    let right=std.num.min(1279,(x+63)/q.n)
+    let bottom=std.num.min(831,(y+63)/q.n)
+    for j in top..bottom+1 {
+        let h=std.num.min(y+64,(j+1)*q.n)-std.num.max(y,j*q.n)
+        for i in left..right+1 {
+            let w=std.num.min(x+64,(i+1)*q.n)-std.num.max(x,i*q.n)
+            let a=(ink.alpha*w*h+area/2)/area
+            if a==0 {continue}
+            let k=(1280*j+i).to_u64()
+            out[k]=twilight(ink.c,out[k],a.to_u32())
+        }
+    }
+}
+
+priv fn district_glass_band(mut out:[u32],b:DistrictBlock,q:StripLens,now:i64,dark:i32,quiet:i32) {
+    if b.openings.len()==0 {return}
+    let box=MapBox{left:b.x,top:b.y,right:b.x+b.w,bottom:b.y+b.h}
+    if !wide_event_visible(box,q.x,q.y,q.n) {return}
+    for o in b.openings {
+        let ink=district_ink(o,now,dark,quiet)
+        if ink.alpha>0 {district_wide_dot(mut out,q,o.x,o.y,ink)}
+    }
+}
+
+fn district_glass_wide(mut out:[u32],map:South,q:StripLens,now:i64,t:VegasTime,level:i32) {
+    if q.n<=128 || q.n>REGION_FIT || out.len()!=1280*832 || !map.solar.south_district {return}
+    let dark=256-std.num.clamp(level/256,0,256)
+    let quiet=district_quiet(t)
+    district_glass_band(mut out,map.bay_block,q,now,dark,quiet)
+    district_glass_band(mut out,map.silver_block,q,now,dark,quiet)
 }
