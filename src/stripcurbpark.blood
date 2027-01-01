@@ -11,6 +11,7 @@ struct StripCurbTaxi {
 }
 
 struct StripCurbTaxiCache {
+    bellagio:BellagioBook=BellagioBook{},connection:BellagioBook=BellagioBook{}
     slot:i64= -1,clock:TaxiClock=TaxiClock{},visit:StripCurbTaxi=StripCurbTaxi{}
 }
 
@@ -92,11 +93,32 @@ fn strip_curb_taxi_pose(v:StripCurbTaxi,now:i64)->StripCurbTaxiPose {
         return StripCurbTaxiPose{phase:.Pickup,metres:110.0,brake:256,fade:256}
     }
     let t=std.num.max(before,after).to_f64()/1000.0
-    let run=if t<3.0 {t*t/6.0} else {t-1.5}
     if before>0 {
-        return StripCurbTaxiPose{phase:.Waiting,metres:110.0-110.0*run/48.5,
-            brake:lamp_fade(3400-before.to_i32(),500),fade:lamp_fade((now-v.enter).to_i32(),2500)}
+        // © OpenStreetMap contributors, Nevada 2026-12-26. All-way
+        // stop 2316070002 joins 960103363 to 567194698 at 58.784 m.
+        // Estimate a stop at 51.5 m for the car centre, clear of the
+        // zebra at 39.028 m and short of the three-lane cross street.
+        // Keep the existing 50 s reservation. Coast, brake for 1.5 s,
+        // hold for 1.5 s, pull away for 1.5 s, brake 2 s at pickup.
+        let age=50000-before.to_i32()
+        let metres=51.5
+        if age<22300 {
+            let left=(22300-age).to_f64()/1000.0
+            let d=if left<1.5 {left*left/3.0} else {left-0.75}
+            metres=51.5*(1.0-d/21.55)
+        } else if age>23800 {
+            let go=(age-23800).to_f64()/1000.0
+            if go<1.5 {metres+=58.5*(go*go/3.0)/24.45}
+            else {
+                let left=if t<2.0 {t*t/4.0} else {t-1.0}
+                metres=110.0-58.5*left/24.45
+            }
+        }
+        let stop=std.num.min(lamp_fade(age-20500,350),lamp_fade(24100-age,300))
+        return StripCurbTaxiPose{phase:.Waiting,metres:metres,
+            brake:std.num.max(stop,lamp_fade(2300-before.to_i32(),350)),fade:lamp_fade(age,2500)}
     }
+    let run=if t<3.0 {t*t/6.0} else {t-1.5}
     StripCurbTaxiPose{phase:.Carrying,metres:110.0+90.414*run/38.5,
         brake:256-lamp_fade(after.to_i32(),320),fade:lamp_fade((v.release-now).to_i32(),2500)}
 }
@@ -110,7 +132,12 @@ fn park_taxi_cover(x:i32,y:i32)->bool {
 }
 
 priv fn park_taxi_ink(mut out:[u32],v:StripCurbTaxi,s:StripCurbTaxiPose,light:i32) {
-    let p=park_taxi_point(s.metres)
+    curb_taxi_body(mut out,v,s,light,park_taxi_point(s.metres),false)
+}
+
+// The registered curb at each hotel uses the same reserved sedan,
+// plate, brake and lamps. Restore its own overhead cover tap by tap.
+priv fn curb_taxi_body(mut out:[u32],v:StripCurbTaxi,s:StripCurbTaxiPose,light:i32,p:RoadPoint,hotel:bool) {
     let cx=std.f64.round(16.0*p.x).to_i32()
     let cy=std.f64.round(16.0*p.y).to_i32()
     let x=cx/16-5
@@ -124,7 +151,9 @@ priv fn park_taxi_ink(mut out:[u32],v:StripCurbTaxi,s:StripCurbTaxiPose,light:i3
         std.f64.round(16.0*p.dy).to_i32(),v.paint,light,s.brake,s.fade,false,v.car)
     for j in 0u64..11 {
         for i in 0u64..11 {
-            if park_taxi_cover(x+i.to_i32(),y+j.to_i32()) {out[origin+1280*j+i]=saved[11*j+i]}
+            let a=x+i.to_i32()
+            let b=y+j.to_i32()
+            if (if hotel {bellagio_cover(a,b)} else {park_taxi_cover(a,b)}) {out[origin+1280*j+i]=saved[11*j+i]}
         }
     }
 }
@@ -138,7 +167,9 @@ fn park_taxi_registered(day:[u32])->bool {
 }
 
 fn strip_curb_taxi(mut out:[u32],mut cache:StripCurbTaxiCache,day:[u32],now:i64,t:VegasTime,pan:Pan) {
-    if pan.road_backdrop || out.len()!=1280*832 || !south_overlap(pan,976,772,1027,806) {return}
+    if pan.road_backdrop || out.len()!=1280*832 {return}
+    bellagio_plate(mut out,mut cache.bellagio,day,now,t,pan)
+    if !south_overlap(pan,976,772,1027,806) {return}
     let v=strip_curb_taxi_at(mut cache,now)
     let s=strip_curb_taxi_pose(v,now)
     if s.fade>0 && park_taxi_registered(day) {park_taxi_ink(mut out,v,s,t.daylight)}

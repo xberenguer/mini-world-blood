@@ -93,7 +93,7 @@ class Plans(unittest.TestCase):
 
 class Batch(unittest.TestCase):
     def test_stage_visible_materials_but_not_private_survey_inputs(self):
-        materials = {"strip-ground.bin", "strip-roofs.bin", "north-lots.bin", "roof-sun.bin"}
+        materials = {"strip-ground.bin", "home-roofs.bin", "strip-roofs.bin", "north-lots.bin", "roof-sun.bin"}
         excluded = {"strip-roofs.csv", "naip.png", "regional-weather.csv", "checkpoint.json"}
         with TemporaryDirectory() as tmp:
             source, work = Path(tmp) / "survey", Path(tmp) / "capture"

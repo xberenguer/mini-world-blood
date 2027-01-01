@@ -1,0 +1,80 @@
+namespace projector
+
+test "South Point east shares one stall and finish through two stays and quiet hours" {
+    let r=point_row(26)
+    let flow=point_flow(vegas_date(1799067605000),Conditions{})
+    assert point_available(r,11) && r.fixed==290.2
+    assert std.f64.abs(r.first+11.0*r.pitch-66.34)<0.0001
+    for (start,leave,id) in [(1799067605000i64,1799095213000i64,49096680i32),
+            (1799190083000,1799196402000,49096824)] {
+        assert point_east_visit(start-1).car==0 && point_east_visit(leave+EAST_OUT.to_i64()).car==0
+        let paint=life_paint(id)
+        for at in [start+3000,start+43000,start+43600,start+44200,leave-600000,leave-600,leave,leave+40000] {
+            let q=point_east_visit(at)
+            let s=point_east_state(q)
+            let held=point_bay_car(r,26,11,flow,at)
+            assert q.car==id && q.paint==paint && held.paint==paint
+            assert held.alpha+s.car.amount==256
+            if held.alpha>0 && s.car.amount>0 {
+                assert !s.moving && std.f64.abs(s.car.u-290.2)<0.001 && s.car.v==66.34
+            }
+            if at==leave-600000 {assert !s.lamps && !s.moving && held.alpha==256}
+        }
+        assert point_east_state(point_east_visit(leave+10500)).brake==256
+        assert point_east_visit(start+3000).age==3000
+    }
+    for now in [DIAL_FIRST-1,1799064000000,1799103600000,1799240400000,DIAL_LAST+1] {
+        assert point_east_visit(now).car==0 && point_bay_car(r,26,11,flow,now).alpha==0
+    }
+}
+
+// Separating axes for the swept 4.65 x 1.94 m car against both fully
+// occupied flanking rows. Include the back-out and the opposite lane.
+priv fn point_east_clear(p:PointCar) {
+    let a=std.f64.abs(p.x)
+    let b=std.f64.abs(p.y)
+    let length=2.325*(1.0+a)+0.97*b+0.6
+    let width=0.97*(1.0+a)+2.325*b+0.6
+    for i in [25i32,26] {
+        let r=point_row(i)
+        let u=p.u-r.fixed
+        if std.f64.abs(u)>length {continue}
+        for j in 0i32..r.count {
+            if i==26 && j==11 {continue}
+            let v=p.v-r.first-j.to_f64()*r.pitch
+            assert std.f64.abs(v)>width || std.f64.abs(u*p.x+v*p.y)>length ||
+                std.f64.abs(u*p.y-v*p.x)>width
+        }
+    }
+}
+
+test "South Point east turns clear of its neighbours and holds before changing direction" {
+    let .Some(site)=point_model(0x176f9b437a4162c8u64) else {assert false;return}
+    for back in [false,true] {
+        let last=PointCar{}
+        let run=0.0f64
+        let ms=0i32
+        while ms<=(if back {EAST_OUT} else {EAST_IN}) {
+            let p=if back {point_east_out(ms)} else {point_east_in(ms)}
+            assert p.u>=282.04 && p.u<=305.01 && p.v>=25.52 && p.v<=89.01
+            assert std.f64.abs(p.x*p.x+p.y*p.y-1.0)<0.00001
+            point_east_clear(p)
+            let q=point_pin(p.u,p.v,1.25)
+            assert point_mask(site,std.f64.round(q.x).to_i32(),std.f64.round(q.y).to_i32())==.Open
+            if ms>0 {
+                let du=p.u-last.u
+                let dv=p.v-last.v
+                let dist=std.f64.sqrt(du*du+dv*dv)
+                run+=dist
+                assert dist<0.43 && p.x*last.x+p.y*last.y>0.998
+                let along=p.x*du+p.y*dv
+                if back && ms<=10000 {assert along<0.0 && dist<0.14}
+                else if back && ms<=11500 {assert dist<0.0001}
+                else {assert along>0.0}
+            }
+            last=p
+            ms+=100
+        }
+        assert std.f64.abs(run-(if back {137.289f64} else {115.439}))<0.02
+    }
+}

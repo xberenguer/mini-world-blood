@@ -1,0 +1,123 @@
+namespace projector
+
+// Chipotle, 365 Hughes Center Dr, offers in-store pickup from 10:30.
+// https://locations.chipotle.com/nv/las-vegas/365-hughes-center-dr
+// One possible lunch on a real counter/collection day. No observed
+// orders, customer histories, private entrance or invented city road.
+const HUGHES_LUNCH:i32=46
+
+@derive(Copy,Eq)
+struct HughesVisit {
+    trip:HouseholdTrip=HouseholdTrip{},enter:i64=0,walk:i64=0,passer:i32=0
+    clear:i64=0,merge:i64=0,finish:i64=0
+}
+
+// Reserve both unseen drives as well as the visible circuit. Require an
+// exact replay of the original two bookings around the new one. No later
+// collection may move, lose its driver or switch cars to fit this visit.
+fn hughes_lunch(b:StripDiary)->HughesVisit {
+    for v in b.visits {
+        if v.reason!=.Counter {continue}
+        let a=v.trip
+        let seed=auto_seed(b.day.to_i64(),a.person)
+        if seed%100>=71 {continue}
+        for other in b.visits {
+            let z=other.trip
+            if other.reason!=.Collect || z.person!=a.person || z.car!=a.car {continue}
+            let drive=(12+seed/100%13).to_i64()*60000
+            let first=std.num.max(b.origin+663*60000,a.request.back+drive+720000)
+            let last=std.num.min(b.origin+813*60000,z.request.leave-drive-1620000)
+            if last<=first {continue}
+            let enter=first+(last-first)*auto_seed(b.day.to_i64(),a.car).to_i64()/1000000
+            let walk=enter+5500+(seed%4001).to_i64()
+            let passer=if seed/10%5==0 {0i32} else {household_person(household(3002300+seed%64),0)}
+            let clear=if passer==0 {enter+39000} else {walk+42600}
+            let park=clear+40500+9000
+            let leave=park+198000+(auto_seed(enter/1000,7891)%307000).to_i64()
+            let merge=leave+8500+1600+22000+1800+(seed%2401).to_i64()
+            let finish=merge+6500
+            let plan=household_plan(household_owner(a.person))
+            if household_book(mut plan,a.request)!=a {continue}
+            let trip=household_book(mut plan,HouseholdRequest{place:HUGHES_LUNCH,
+                leave:enter-drive,arrive:park,exit:leave,back:finish+drive})
+            if trip.mode!=.Drive || trip.person!=a.person || trip.car!=a.car ||
+                    household_book(mut plan,z.request)!=z {continue}
+            return HughesVisit{trip:trip,enter:enter,walk:walk,passer:passer,
+                clear:clear,merge:merge,finish:finish}
+        }
+    }
+    HughesVisit{}
+}
+
+// Integrated velocity with optional acceleration and deceleration.
+// A seek onto a parked or yielding vehicle has zero residual velocity.
+priv fn hughes_run(age:i64,duration:i64,rise:i64,fall:i64)->f64 {
+    let a=std.num.clamp(age,0i64,duration)
+    let b=duration-a
+    let span=(2*duration-rise-fall).to_f64()
+    if a<rise {return a.to_f64()*a.to_f64()/rise.to_f64()/span}
+    if b<fall {return 1.0-b.to_f64()*b.to_f64()/fall.to_f64()/span}
+    (2*a-rise).to_f64()/span
+}
+
+fn hughes_car(v:HughesVisit,now:i64)->RioCar {
+    if now<v.enter || now>=v.finish {return RioCar{}}
+    let elapsed=now-v.enter
+    let r=v.trip.request
+    let back=now-r.exit
+    let c=RioCar{stage:.Enter,visible:256,power:256}
+    if now<v.clear {
+        // Stop before the turn onto the crosswalk and let all of the
+        // walker clear it. The sidewalk starts before the crossing.
+        c.point=hughes_aisle(137.8*hughes_run(elapsed,37500,0,6500))
+        c.visible=lamp_fade(elapsed.to_i32(),2400)
+        c.brake=lamp_fade(elapsed.to_i32()-31000,350)
+        if elapsed>=37500 {c.stage=.Waiting}
+    } else if now<r.arrive-9000 {
+        let age=now-v.clear
+        c.point=hughes_aisle(137.8+133.0*hughes_run(age,40500,4000,4000))
+        c.brake=if age<350 {256-lamp_fade(age.to_i32(),350)} else {lamp_fade(age.to_i32()-36500,350)}
+    } else if now<r.arrive {
+        let age=now-(r.arrive-9000)
+        c.point=hughes_bay(hughes_run(age,9000,2100,2300))
+        c.brake=if age<350 {256-lamp_fade(age.to_i32(),350)} else {lamp_fade(age.to_i32()-6600,450)}
+    } else if back<0 {
+        c.stage=.Parked
+        c.point=hughes_bay(1.0)
+        let edge=std.num.min(now-r.arrive,-back).to_i32()
+        c.power=256-lamp_fade(edge-2300,1200)
+        c.brake=c.power
+    } else if back<8500 {
+        c.stage=.Reverse
+        c.point=hughes_bay(1.0-hughes_run(back,8500,2000,2300))
+        c.brake=lamp_fade(back.to_i32()-6200,350)
+    } else if now<v.merge {
+        c.stage=.Approach
+        let age=back-10100
+        c.point=hughes_aisle(270.8+65.6*hughes_run(age,22000,3400,4300))
+        c.brake=if age<350 {256-lamp_fade(age.to_i32(),350)} else {lamp_fade(age.to_i32()-17700,350)}
+        if age>=22000 || age<0 {c.stage=.Waiting}
+    } else {
+        c.stage=.Depart
+        c.point=hughes_aisle(336.4+15.24*hughes_run(now-v.merge,6500,3500,0))
+        c.brake=256-lamp_fade((now-v.merge).to_i32(),350)
+        c.visible=lamp_fade((v.finish-now).to_i32(),2600)
+    }
+    c
+}
+
+// The independent passer uses the public sidewalk. Only after parking
+// does the driver leave for the shop, then retrace the same short walk.
+fn hughes_walker(v:HughesVisit,now:i64,driver:bool)->Walker {
+    if now<v.enter || now>=v.finish {return Walker{}}
+    let r=v.trip.request
+    let back=driver && now>=r.exit-27000
+    let start=if !driver {v.walk} else if back {r.exit-27000} else {r.arrive+21000}
+    let duration=if driver {15600i64} else {105974}
+    let age=now-start
+    let id=if driver {v.trip.person} else {v.passer}
+    if id==0 || age<0 || age>=duration {return Walker{}}
+    let p=age.to_f64()/duration.to_f64()
+    Walker{tag:id,step:age,shade:lamp_fade(std.num.min(age,duration-age).to_i32(),900),
+        progress:if driver {(if back {1.0-p} else {p})*19.469} else {p*132.467}}
+}

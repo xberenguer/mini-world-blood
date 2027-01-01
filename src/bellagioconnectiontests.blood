@@ -1,0 +1,111 @@
+namespace projector
+
+test "Via Bellagio joins the same worker to both scheduled doors and yields on seeks" {
+    let b=StripDiary{}
+    let monday=1798468800000i64
+    let day=life_day(monday,vegas_date(monday))
+    strip_plan(mut b,day)
+    let r=b.riders[0]
+    let v=r.via
+    let id=r.trip.person
+    assert v.start==1798468805000 && v.board==1798493631000
+    assert v.start==r.outward.alight+5000 && v.board==r.inward.board-9000
+    assert strip_fare(b,v.start-5000,false,true)==id && strip_fare(b,v.board+9000,true,true)==id
+    assert r.trip.car==0 && r.trip.mode==.Other
+    assert v.deck==1798468949950 && v.leave==1798493523244
+    for now in [v.start-1,v.up,v.deck-1,v.door,(v.door+v.leave)/2,v.down,v.land-1,v.board] {
+        assert bellagio_walk(v,id,now).shade==0
+    }
+    for now in [v.start+1500,v.deck+12000,v.leave+6000,v.land+2800,v.stop+5000] {
+        let p=bellagio_walk(v,id,now)
+        assert p.tag==id && p.shade==256 && p.still==(now>v.stop)
+    }
+    assert bellagio_pass(b,0,r.outward,FlamingoRide{})==BellagioPass{}
+    assert bellagio_pass(b,0,FlamingoRide{},r.inward)==BellagioPass{}
+    strip_plan(mut b,day+11)
+    assert b.riders.len()==0
+    strip_plan(mut b,day)
+    assert b.riders[0]==r
+}
+
+test "Via Bellagio uses the covered decks and the two existing curb shelters" {
+    for back in [false,true] {
+        let stop=curb202_stop(back,true)
+        let shelter=bellagio_point(back,if back {76.573f64} else {0.0})
+        assert std.f64.abs(shelter.0-stop.shelter.x)<0.001 && std.f64.abs(shelter.1-stop.shelter.y)<0.001
+        let path=footpath(if back {7i32} else {6})
+        for j in 0i32..=100 {
+            let f=j.to_f64()/100.0
+            let loc=bellagio_point(back,if back {10.0+38.0*f} else {174.0+47.0*f})
+            let guest=walk_point(path,1.0-f)
+            assert std.f64.abs(guest.0-loc.0)<0.001 && std.f64.abs(guest.1-loc.1)<0.001
+            assert road_cover(std.f64.round(loc.0).to_i32(),std.f64.round(loc.1).to_i32())
+        }
+    }
+    let east=bellagio_point(false,230.024)
+    let west=bellagio_point(true,0.0)
+    assert east.0==814.22 && east.1==522.82 && west.0==799.66 && west.1==524.68
+}
+
+test "Via Bellagio preserves dated services and reserves only empty time on both spans" {
+    let b=StripDiary{}
+    let rides=0i32
+    let shifts=0i32
+    let closed=0i32
+    let full=0i32
+    let first=life_day(1798358400000,vegas_date(1798358400000))
+    for d in first-1..first+13 {
+        strip_plan(mut b,d)
+        for r in b.riders {
+            rides+=1
+            let v=r.via
+            let close=if (home_date(d).week&15)==0 {14i64} else {20}
+            if v.start==0 {
+                if r.trip.person==household_person(household(3002100),0) ||
+                        r.trip.person==household_person(household(3002101),0) {
+                    if r.inward.board>b.origin+close*3600000 {closed+=1}
+                    else {assert d==first+8;full+=1}
+                }
+                continue
+            }
+            shifts+=1
+            assert v.start<v.up && v.up<v.deck && v.deck<v.door
+            assert v.door+5*3600000<v.leave && v.leave<v.down && v.down<v.land
+            assert v.land<v.stop && v.stop<v.board && v.board==r.inward.board-9000
+            assert v.start>=b.origin+6*3600000 && !nye_west_order(v.start) && !nye_west_order(v.board)
+            assert r.inward.board<=b.origin+close*3600000
+            for lane in [6i32,7] {
+                let w=footpath(lane)
+                // Inside both approaches and at every intervening time,
+                // check the original group through its last companion.
+                let link=((v.door-v.deck)*9230+76972)/76973
+                let cursor=if lane==6 {v.deck+link} else {v.leave}
+                let finish=if lane==6 {v.door} else {v.down}
+                while cursor<finish {
+                    let o=outing(lane,w,cursor)
+                    for k in 0i32..o.size {assert companion(o,k).shade==0}
+                    if o.size>0 {assert o.age>=o.trip+2*o.dwell+companion_delay(o,o.size-1)}
+                    cursor+=walk_slot(w)-o.age
+                }
+            }
+        }
+    }
+    assert rides==45 && shifts==9 && closed==3 && full==1
+}
+
+test "Via Bellagio rejects unregistered pavement and respects the Strip clock" {
+    let b=StripDiary{}
+    let p=[0u32;1]
+    let day=[0u32;1]
+    let keys=[0u64;1]
+    let tiles=0u64
+    let phase=1798468980950i64
+    let now=phase+86400000
+    for lens in [128i32,256] {
+        let q=StripLens{n:lens,x:region_origin(0,RIDGE_LEFT,RIDGE_RIGHT,1280,lens),
+            y:region_origin(0,RIDGE_TOP,RIDGE_BOTTOM,832,lens)}
+        curb202_layer(mut p,mut keys,mut tiles,day[..0],Pan{},now,phase,0,mut b,q)
+        assert b.day==life_day(phase,vegas_date(phase))
+        assert tiles==0 && p[0]==0 && keys[0]==0
+    }
+}
