@@ -1,0 +1,169 @@
+namespace projector
+
+// VPR1. The city and the basin have disjoint ownership, even in a
+// partially covered boundary tile. Each cache keeps just its own taps.
+// A record contains the address in a 256-square section, coverage,
+// registered rise, and two unexposed material colors. No raster images,
+// private labels, POI list, or world-sized work on a camera change.
+const PREMISE_LIMIT:u64=96*1024*1024
+const PREMISE_TILES:u64=10752
+const PREMISE_FIRST:u64=32+4*(PREMISE_TILES+1)
+
+fn premises_valid(p:[u8],sheet:u32)->bool {
+    if p.len()<PREMISE_FIRST+4 || p.len()>PREMISE_LIMIT ||
+            std.bytes.load_u32_le(p,0)!=0x31525056 || flow_word(p,4)!=1798320081 ||
+            std.bytes.load_u32_le(p,8)!=sheet || sheet>1 ||
+            flow_word(p,12)!=PREMISE_TILES || flow_word(p,16)*12+PREMISE_FIRST+4!=p.len() ||
+            flow_word(p,20)!=32768 || flow_word(p,24)!=21504 || flow_word(p,28)!=12 ||
+            std.hash.crc32c(p[..p.len()-4])!=std.bytes.load_u32_le(p,p.len()-4) ||
+            flow_word(p,32)!=0 {return false}
+    let end=0u64
+    for id in 0u64..PREMISE_TILES {
+        let begin=end
+        end=flow_word(p,36+4*id)
+        if end<begin || end>flow_word(p,16) || end-begin>65536 {return false}
+        let k=0u64
+        for i in begin..end {
+            let a=PREMISE_FIRST+12*i
+            let q=basin_pair(p,a)
+            if q<k || p[a+2]==0 || (p[a+3]&127)>40 || p[a+7]!=0 || p[a+11]!=0 {return false}
+            if p[a+3]>=128 && std.bytes.load_u32_le(p,a+8)!=0 {return false}
+            let x=VALLEY_TILE_LEFT+(id%128).to_i32()*256+(q%256).to_i32()
+            let y=VALLEY_TILE_TOP+(id/128).to_i32()*256+(q/256).to_i32()
+            let town=x>=SUMMERLIN_LEFT && x<VALLEY_RIGHT && y>=NORTH_TOP && y<VALLEY_BASE
+            if town!=(sheet==0) {return false}
+            k=q+1
+        }
+    }
+    end==flow_word(p,16)
+}
+
+fn premises_install(mut city:WindowCity) needs {std.sys.Fs,std.sys.Stdio} {
+    if city.cache.south.survey_time!=1798320081 || city.ridges.basin.len()!=BASIN_SIZE {return}
+    let inner=try {std.sys.Fs.read_regular_bounded_nofollow("premises-city.bin",PREMISE_LIMIT)?}
+        catch {std.sys.IoError{..}=>return}
+    let outer=try {std.sys.Fs.read_regular_bounded_nofollow("premises-rim.bin",PREMISE_LIMIT)?}
+        catch {std.sys.IoError{..}=>return}
+    if !premises_valid(inner,0) || !premises_valid(outer,1) {
+        std.sys.Stdio.eprintln("Stores · skipped incompatible or damaged survey")
+        return
+    }
+    let count=flow_word(inner,16)+flow_word(outer,16)
+    city.cache.south.premises=std.bytes.Bytes.into_vec(move inner)
+    city.ridges.premises=std.bytes.Bytes.into_vec(move outer)
+    std.sys.Stdio.eprintln("Stores · ${count} registered material cells · © OpenStreetMap contributors")
+}
+
+@inline
+priv fn premises_material(b:[u8],at:u64,sky:SkyBands,level:i32)->u32 {
+    let day=std.bytes.load_u32_le(b,at+4)
+    if level==65536 {return day}
+    let night=night_exposure(std.bytes.load_u32_le(b,at+8))
+    if level==0 {night} else {sun_pixel(day,night,sky)}
+}
+
+@inline
+priv fn premises_mix(old:u32,paint:u32,coverage:u32)->u32 {
+    (old&0xff000000)|twilight(paint,old,coverage)
+}
+
+@inline
+priv fn premises_channel(base:u32,coat:u32)->u32 {
+    std.num.clamp((base&255).to_i32()+(coat&255).to_i32()-128,0,255).to_u32()
+}
+
+// Ordinary roof surveys are deltas around 128. Keep the original local
+// contrast, including the underlying texture at each receiver and all
+// night lighting. Absolute colors are reserved for individually drawn sites.
+@inline
+priv fn premises_coat(old:u32,b:[u8],p:u64,sky:SkyBands,level:i32,alpha:u32)->u32 {
+    if b[p+3]<128 {return premises_mix(old,premises_material(b,p,sky,level),alpha)}
+    if level==0 {return old}
+    let tint=std.bytes.load_u32_le(b,p+4)
+    let r=premises_channel(old>>16,tint>>16)
+    let g=premises_channel(old>>8,tint>>8)
+    let blue=premises_channel(old,tint)
+    premises_mix(old,(r<<16)|(g<<8)|blue,(alpha*level.to_u32()+32768)>>16)
+}
+
+// Resolve only the newly exposed interval. Never paint the old part of a
+// pan again. Binary search precedes the short, sequential row walk.
+fn premises_row(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32) {
+    if b.len()==0 || dst.len()==0 || y<NORTH_TOP || y>=VALLEY_BASE {return}
+    let row=(y-VALLEY_TILE_TOP).to_u64()
+    let first=(left-VALLEY_TILE_LEFT).to_u64()
+    let last=first+dst.len()
+    for tx in first/256..(last+255)/256 {
+        let off=32+4*(row/256*128+tx)
+        let lo=flow_word(b,off)
+        let end=flow_word(b,off+4)
+        if lo==end {continue}
+        let base=(row%256)*256
+        let a=base+std.num.max(first,tx*256)-tx*256
+        let z=base+std.num.min(last,tx*256+256)-tx*256
+        let hi=end
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if basin_pair(b,PREMISE_FIRST+12*mid)<a {lo=mid+1} else {hi=mid}
+        }
+        for i in lo..end {
+            let p=PREMISE_FIRST+12*i
+            let q=basin_pair(b,p)
+            if q>=z {break}
+            let j=tx*256+(q%256)-first
+            dst[j]=premises_coat(dst[j],b,p,sky,level,b[p+2].to_u32())
+        }
+    }
+}
+
+fn premises_tile(mut dst:[u32],b:[u8],id:u64,l:BasinLight) {
+    if b.len()==0 || id==0 || id>PREMISE_TILES {return}
+    for i in flow_word(b,28+4*id)..flow_word(b,32+4*id) {
+        let p=PREMISE_FIRST+12*i
+        let j=basin_pair(b,p)
+        dst[j]=premises_coat(dst[j],b,p,l.sky,l.level,b[p+2].to_u32())
+    }
+}
+
+// The native tile cache supplies close travel. Where its coverage
+// falls away, project each sample with decreasing area and an additional
+// fade as it becomes smaller than a single character. Run exclusively
+// on the clean overview surface at repaint, before activity and lamps.
+fn premises_wide(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32) {
+    if b.len()==0 || n<128 || n>=512 || first>=832 {return}
+    let sky=sky_bands(level*256)
+    let strength=std.num.min(256,512-n)*128*128/(n*n)
+    let t=std.num.max(0,(y+first*n)/32768)
+    let bottom=std.num.min(84,(y+832*n+32767)/32768)
+    let left=std.num.max(0,x/32768)
+    let right=std.num.min(128,(x+1280*n+32767)/32768)
+    for ty in t..bottom {
+        for tx in left..right {
+            let off=32+4*(ty*128+tx).to_u64()
+            let origin_u=tx*32768+64-x
+            let origin_v=ty*32768+64-y
+            for i in flow_word(b,off)..flow_word(b,off+4) {
+                let p=PREMISE_FIRST+12*i
+                let q=basin_pair(b,p).to_i32()
+                let u=origin_u+(q%256)*128
+                let v=origin_v+(q/256)*128
+                if u<0 || v<first*n || u>=1280*n || v>=832*n {continue}
+                let j=(v/n*1280+u/n).to_u64()
+                let alpha=(b[p+2].to_u32()*strength.to_u32()+128)/256
+                dst[j]=premises_coat(dst[j],b,p,sky,level*256,alpha)
+            }
+        }
+    }
+}
+
+test "Roof color adjustments keep the original grain and leave night lighting alone" {
+    let ink=[0u8,0,220,131,126,132,140,0,0,0,0,0]
+    let sky=sky_bands(65536)
+    let a=premises_coat(0x8e765e58,ink,0,sky,65536,220)
+    let b=premises_coat(0x8e98807a,ink,0,sky,65536,220)
+    assert (b-a==0x222222)
+    assert (a>>24==0x8e && (a&255)<88 && ((a>>16)&255)>118)
+    assert (premises_coat(0x99112233,ink,0,sky,0,220)==0x99112233)
+    assert (premises_coat(0x112233,ink,0,sky,65536,0)==0x112233)
+    assert (premises_channel(255,133)==255 && premises_channel(1,123)==0)
+}

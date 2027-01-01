@@ -1,0 +1,112 @@
+namespace projector
+
+test "VLF1 response windows are disjoint in the table and reject unrelated approaches" {
+    let last=0u64
+    for j in 0u64..RESPONSE_INTERVALS.len() {
+        let row=RESPONSE_INTERVALS[j]
+        let id=row>>46
+        assert j==0 || id>last
+        assert ROADGAP_RUNS+40*(id+1)<=ROADGAP_POINTS
+        assert ((row>>18)&4095)<((row>>6)&4095) && (row&63)>0
+        last=id
+    }
+    let w=response_window(4493104,66753,26,5,20984)
+    assert w.first==3800 && w.last==19600 && w.allow==1250
+    assert response_window(4493105,66753,26,5,20984).allow==0
+    assert response_window(4493104,66754,26,5,20984).allow==0
+    assert response_window(4493104,66753,25,5,20984).allow==0
+    assert response_window(4493104,66753,26,5,20983).allow==0
+    assert response_window(4493104,66753,26,4,20984).allow==0
+    assert !response_active(0) && !response_active(3)
+    assert response_active(1) && response_active(2)
+}
+
+test "Police and ambulance advance inside clear approach space and keep the original crossing" {
+    let w=response_window(4493104,66753,26,5,20984)
+    let police=flow_ticket(66753,14988371*26+2)
+    assert police==4273420400 && flow_service(police)==1
+    let ordinary=flow_motion(68836,20984,77881,9795)
+    assert ordinary.0==11997
+    assert response_motion(w,1,0,68836,20984,77881,9795,ordinary).0==12939
+    assert response_motion(w,3,0,68836,20984,77881,9795,ordinary).0==11997
+    assert response_motion(ResponseWindow{},1,0,68836,20984,77881,9795,ordinary).0==11997
+    let amb=response_window(6833424,119474,24,5,22239)
+    let medic=flow_ticket(119474,14986943*24+9)
+    let base=flow_motion(29401,22239,37785,9134)
+    assert medic==4489366001 && flow_service(medic)==2 && base.0==13913
+    assert response_motion(amb,2,0,29401,22239,37785,9134,base).0==14605
+    for id in [police,medic] {
+        for ms in 1798604935000i64..1798604936700 {
+            assert flow_beacon(id,ms)==flow_role_beacon(id,ms,flow_service(id))
+        }
+    }
+}
+
+test "Both yields and priority survive a seek and leave a boxed responder stopped" {
+    let w=response_window(4493104,66753,26,5,20984)
+    for role in [0i32,1,2,3] {
+        let before= -1i64
+        for age in 0i64..77881 {
+            let base=flow_motion(age,20984,77881,9795)
+            let m=response_motion(w,role,75931-age,age,20984,77881,9795,base)
+            assert m.0>=before && m.0<=before+2 && m.0<20984
+            if age>14000 && age<65000 {assert m.0==11189 && m.1==256}
+            if base.0<=w.first || base.0>=w.last {assert m.0==base.0 && m.1==base.1}
+            else {assert m.0>w.first && m.0<w.last}
+            if response_active(role) {assert m.0>=base.0}
+            else {assert m.0<=base.0}
+            before=m.0
+        }
+        assert before==20983
+    }
+    let late=flow_motion(66886,20984,77881,10339)
+    assert late.0==10724
+    assert response_motion(w,0,9045,66886,20984,77881,10339,late).0==10674
+    assert response_motion(w,0,0,66886,20984,77881,10339,late).0==10724
+    let repeat=flow_motion(68836,20984,77881,9795)
+    assert response_motion(w,1,0,68836,20984,77881,9795,repeat).0==12939
+}
+
+test "Immediate leader must be admitted even across a two minute wrap" {
+    let data=[0u8;36]
+    std.bytes.store_u32_le_slice(mut data,24,118050)
+    std.bytes.store_u32_le_slice(mut data,28,30000)
+    let time=FlowTime{phase:0,selected:0,offset: -28800000}
+    assert response_remaining(data,time,0,0,3,66753,14988667,5,6000,30000)==22050
+    // Same recurring role but a failed attendance draw in this cycle.
+    assert response_remaining(data,time,0,0,3,66753,14992763,5,6000,30000)==0
+    assert response_remaining(data,time,0,0,3,66753,14988667,5,28050,30000)==0
+    std.bytes.store_u32_le_slice(mut data,24,112000)
+    assert response_remaining(data,time,0,0,3,66753,14988667,5,6000,30000)==0
+}
+
+test "A stopped responder closes part of an unclaimed space and never claims an occupied one" {
+    // A real VLF1 slot pair with a modeled attendance miss on Sunday.
+    let w=response_window(6951464,121337,25,4,24161)
+    assert w.first==13200 && w.last==22200
+    let data=[0u8;84]
+    std.bytes.store_u32_le_slice(mut data,60,9750)
+    std.bytes.store_u32_le_slice(mut data,64,37406)
+    std.bytes.store_u32_le_slice(mut data,68,4738)
+    std.bytes.store_u32_le_slice(mut data,72,11700)
+    let t=FlowTime{phase:1798434942741,selected:1798434942741,offset: -28800000}
+    let turn=14986955i64
+    assert flow_ticket(121337,turn*25+6)==4496996825 && flow_service(4496996825)==1
+    let room=response_vacancy(data,t,0,6,25,121337,turn,4,24161,37406,5265)
+    assert room==320
+    assert response_vacancy(data,t,0,6,25,121337,turn+1,4,24161,37406,5265)==0
+    assert response_roll(w,3,room,25000,18896,18896)==18896
+    assert response_roll(w,1,0,25000,18896,18896)==18896
+    assert response_roll(w,1,room,25000,18896,18896)==19216
+    assert response_roll(w,2,room,25000,18896,18896)<19216
+    let last= -1i64
+    for age in 0i64..37406 {
+        let old=flow_motion(age,24161,37406,5265)
+        let m=response_motion(w,1,0,age,24161,37406,5265,old)
+        let p=response_roll(w,1,room,age,18896,m.0)
+        assert p>=last && p<=last+2 && p>=m.0 && p<=m.0+room
+        if old.0<=w.first || old.0>=w.last {assert p==old.0}
+        last=p
+    }
+    assert last==24160
+}

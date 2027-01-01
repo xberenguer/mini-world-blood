@@ -1,0 +1,124 @@
+namespace projector
+
+// A response occupies the same lane as its existing VLF1 booking.
+// Bounds are in free-flow milliseconds on that lane. A zero allowance
+// means the ordinary timetable wins, including any stationary queue.
+@derive(Copy)
+struct ResponseWindow {
+    first:i64=0,last:i64=0,allow:i64=0
+}
+
+@inline
+fn response_active(role:i32)->bool {role==1 || role==2}
+
+// Sorted run, lane signature, two 200 ms limits and a 50 ms headway
+// allowance. The loader checks the whole schedule. A replacement edition
+// must repeat the geometric and full-attendance checks before opting in.
+fn response_window(at:u64,lane:i64,count:u64,rank:i32,span:i64)->ResponseWindow {
+    if at<ROADGAP_RUNS || at>=ROADGAP_POINTS || (at-ROADGAP_RUNS)%40!=0 {return ResponseWindow{}}
+    let id=(at-ROADGAP_RUNS)/40
+    let lo=0u64
+    let hi=RESPONSE_INTERVALS.len()
+    while lo<hi {
+        let mid=(lo+hi)/2
+        let row=RESPONSE_INTERVALS[mid]
+        if row>>46<id {lo=mid+1}
+        else if row>>46>id {hi=mid}
+        else {
+            let check=(lane+37*span+191*count.to_i64()+13*rank.to_i64())%65521
+            if ((row>>30)&65535).to_i64()!=check {return ResponseWindow{}}
+            return ResponseWindow{first:((row>>18)&4095).to_i64()*200,
+                last:((row>>6)&4095).to_i64()*200,allow:(row&63).to_i64()*50}
+        }
+    }
+    ResponseWindow{}
+}
+
+@inline
+priv fn response_ease(x:i64,width:i64)->f64 {
+    let f=std.num.clamp(x,0i64,width).to_f64()/width.to_f64()
+    f*f*(3.0-2.0*f)
+}
+
+// Only the immediately following ordinary driver yields. Reconstruct
+// the lead from its own entry cycle, even across the wrap or a seek.
+// This is the same admission test as flow_lane. Eligible runs have no
+// dated closure bits. Never depend on seeing the leader in the viewport.
+fn response_remaining(data:[u8],t:FlowTime,slots:u64,j:u64,count:u64,lane:i64,
+        turn:i64,rank:i32,age:i64,total:i64)->i64 {
+    let before=if j==0 {count-1} else {j-1}
+    let cycle=if j==0 {turn-1} else {turn}
+    let token=cycle*count.to_i64()+before.to_i64()
+    if !response_active(flow_service(flow_ticket(lane,token))) {return 0}
+    let pos=slots+12*before
+    let gap=flow_word(data,slots+12*j).to_i64()-flow_word(data,pos).to_i64()+
+        (if j==0 {FLOW_PERIOD} else {0i64})
+    let prior=flow_word(data,pos+4).to_i64()
+    let exit=gap+total-prior
+    if gap<=0 || gap>6000 || exit<=0 || exit>6000 || prior<=age+gap {return 0}
+    if auto_seed(token,lane.to_i32())%1000>=flow_attendance(t,cycle,rank) {return 0}
+    prior-age-gap
+}
+
+// The offline bound includes a yielding leader AND an advancing
+// follower at once. Give at most four fifths to the responder and one
+// fifth to the driver behind. A smooth taper over seven lead lengths
+// keeps both the original and adjusted clock inside the checked road.
+// A delayed responder can start rolling sooner as the queue clears.
+// Retain the full stop. Never advance the reserved junction crossing.
+fn response_delta(w:ResponseWindow,role:i32,remaining:i64,age:i64,
+        span:i64,total:i64,back:i64,step:i64)->i64 {
+    let edge=std.num.min(step-w.first,w.last-step)
+    if edge<=0 || w.allow<=0 {return 0}
+    let lead=std.num.min(4*w.allow/5,(w.last-w.first)/14)
+    if lead<=0 {return 0}
+    let gain=response_ease(edge,7*lead)
+    if !response_active(role) {
+        if remaining<=0 {return 0}
+        let yield_ms=(lead/4).to_f64()*gain*response_ease(remaining,2*lead)
+        return 0i64-std.f64.round(yield_ms).to_i64()
+    }
+    let pace=if role==1 {1.0f64} else {0.75}
+    // Raise priority only during an existing full standstill. A short
+    // brake gets the ordinary smooth translation of both ramps.
+    if total-span>=7000 && back>0 {
+        pace*=0.25+0.75*response_ease(age-(span-back)-1300,3000)
+    }
+    std.f64.round(lead.to_f64()*pace*gain).to_i64()
+}
+
+fn response_motion(w:ResponseWindow,role:i32,remaining:i64,age:i64,
+        span:i64,total:i64,back:i64,base:(i64,i32))->(i64,i32) {
+    let shift=response_delta(w,role,remaining,age,span,total,back,base.0)
+    if shift==0 {return base}
+    flow_motion(age+shift,span,total,back)
+}
+
+// A missing predecessor in the same discharge group leaves room to
+// creep forward once stopped. Never claim a vacancy on the basis of
+// visibility, a dark beacon, an expired booking or a different approach.
+fn response_vacancy(data:[u8],t:FlowTime,slots:u64,j:u64,count:u64,lane:i64,
+        turn:i64,rank:i32,span:i64,total:i64,back:i64)->i64 {
+    if back<=0 || total-span<12500 {return 0}
+    let before=if j==0 {count-1} else {j-1}
+    let cycle=if j==0 {turn-1} else {turn}
+    let token=cycle*count.to_i64()+before.to_i64()
+    if auto_seed(token,lane.to_i32())%1000<flow_attendance(t,cycle,rank) {return 0}
+    let pos=slots+12*before
+    let gap=flow_word(data,slots+12*j).to_i64()-flow_word(data,pos).to_i64()+
+        (if j==0 {FLOW_PERIOD} else {0i64})
+    let prior=flow_word(data,pos+4).to_i64()
+    let ahead=flow_word(data,pos+8).to_i64()
+    if gap<=0 || gap+total-prior!=1950 || prior-span<7000 || ahead<=0 || back-ahead<=125 {return 0}
+    // At the checked 17 m/s ceiling, 320 ms covers at most 5.44 m.
+    // Even an empty slot reserves at least 5.75 m in the offline proof.
+    std.num.min(320i64,4*(back-ahead)/5)
+}
+
+fn response_roll(w:ResponseWindow,role:i32,space:i64,age:i64,line:i64,step:i64)->i64 {
+    if space<=0 || !response_active(role) || line<=w.first+400 || line+8*space+400>=w.last ||
+            age<=line+1800 || step<line || step>=line+8*space {return step}
+    let enter=response_ease(age-line-1800,if role==1 {4200i64} else {5400})
+    let leave=response_ease(step-line,8*space)
+    step+std.f64.round(space.to_f64()*enter*(1.0-leave)).to_i64()
+}

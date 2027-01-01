@@ -1,0 +1,152 @@
+namespace projector
+
+// Open-air grounds present in the registered MWLW and North sheets.
+// Fertitta follows the existing lazy BSN1 section path instead.
+const ARENA_COUNT:i32=6
+
+@inline
+priv fn af_index(table:[u64],k:u64)->u64 {
+    (table[k/8]>>((k&7)*8))&255
+}
+
+// A full reversible comparison, including the zero-height area around
+// the displaced edge. Low word is the original (height, four open bits).
+// High word is the same tile after removing the false projection.
+// 1 original, 2 repaired, 0 unmatched or mixed.
+priv fn af_mode(sun:[u8],stride:u64,w:u64,h:u64,ids:[u64],pairs:[u32])->i32 {
+    if w==0 || h==0 || stride<w || ids.len()*8<w*h ||
+            sun.len()<2*((h-1)*stride+w) {return 0}
+    let old=true
+    let corrected=true
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let i=2*(y*stride+x)
+            let a=sun[i].to_u32()|(sun[i+1].to_u32()<<8)
+            let entry=pairs[af_index(ids,y*w+x)]
+            if a!=(entry&65535) {old=false}
+            if a!=entry>>16 {corrected=false}
+        }
+    }
+    if old {1} else if corrected {2} else {0}
+}
+
+priv fn af_pairs(mut sun:[u8],stride:u64,w:u64,h:u64,ids:[u64],pairs:[u32],undo:bool) {
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let entry=pairs[af_index(ids,y*w+x)]
+            if (entry&65535)==entry>>16 {continue}
+            let word=if undo {entry} else {entry>>16}
+            let i=2*(y*stride+x)
+            sun[i]=word.to_u8()
+            sun[i+1]=(word>>8).to_u8()
+        }
+    }
+}
+
+@inline
+priv fn af_store(mut bytes:[u8],k:u64,c:u32) {
+    bytes[k]=c.to_u8()
+    bytes[k+1]=(c>>8).to_u8()
+    bytes[k+2]=(c>>16).to_u8()
+}
+
+// The two locked diffuse exposures share the same small, achromatic
+// surface grain. There is no direction or time of day in that grain.
+priv fn af_paint(mut bytes:[u8],stride:u64,area:u64,w:u64,h:u64,cells:[u64],ink:[u64]) {
+    for y in 0u64..h {
+        for x in 0u64..w {
+            let id=af_index(cells,y*w+x)
+            if id==0 {continue}
+            let c=ink[id]
+            let k=3*(y*stride+x)
+            let tone=grain(x.to_i32()/2,y.to_i32()/2)%7-3
+            af_store(mut bytes,k,tint((c&0xffffff).to_u32(),tone))
+            af_store(mut bytes,k+3*area,tint((c>>24).to_u32(),tone/3))
+        }
+    }
+}
+
+priv fn af_window(mut bytes:[u8],mut sun:[u8],site:[u64],cells:[u64],ink:[u64],
+        ids:[u64],pairs:[u32],undo:bool)->i32 {
+    let x=site[0]
+    let y=site[1]
+    let w=site[2]
+    let h=site[3]
+    let cols=WEST_WIDTH.to_u64()
+    let tiles=WEST_SUN_W.to_u64()
+    if bytes.len()!=WEST_CAST+4 || sun.len()!=WEST_SUN_BYTES ||
+            x+w>cols || y+h>VALLEY_H.to_u64() || ((x|y|w|h)&1)!=0 {return 0}
+    let start=2*((y/2)*tiles+x/2)
+    let mode=af_mode(sun[start..],tiles,w/2,h/2,ids,pairs)
+    if (undo && mode!=2) || (!undo && mode!=1) {return 0}
+    if !undo {
+        let at=32+3*(y*cols+x)
+        af_paint(mut bytes[at..],cols,WEST_AREA,w,h,cells,ink)
+    }
+    af_pairs(mut sun[start..],tiles,w/2,h/2,ids,pairs,undo)
+    1
+}
+
+priv fn af_summerlin(mut map:South,undo:bool)->i32 {
+    if map.solar.canopy_edition.summerlin!=0x8b6271aa {return 0}
+    let .Some(b)=move map.summerlin else {map.summerlin=.None;return 0}
+    let .Some(t)=move map.solar.summerlin else {
+        map.solar.summerlin=.None
+        map.summerlin=.Some(move b)
+        return 0
+    }
+    let done=0i32
+    if west_header_at(b,1798320081,SUMMERLIN_LEFT) {
+        done+=af_window(mut b,mut t,AF_VETERANS_BOX,AF_VETERANS_CELLS,AF_VETERANS_INK,
+            AF_VETERANS_TILES,AF_VETERANS_PAIRS,undo)
+        done+=af_window(mut b,mut t,AF_PALOVERDE_BOX,AF_PALOVERDE_CELLS,AF_PALOVERDE_INK,
+            AF_PALOVERDE_TILES,AF_PALOVERDE_PAIRS,undo)
+        done+=af_window(mut b,mut t,AF_DARLING_BOX,AF_DARLING_CELLS,AF_DARLING_INK,
+            AF_DARLING_TILES,AF_DARLING_PAIRS,undo)
+    }
+    map.summerlin=.Some(move b)
+    map.solar.summerlin=.Some(move t)
+    done
+}
+
+priv fn af_west(mut map:South,undo:bool)->i32 {
+    if map.solar.canopy_edition.west!=0x824e3795 {return 0}
+    let .Some(b)=move map.west else {map.west=.None;return 0}
+    let .Some(t)=move map.solar.west else {
+        map.solar.west=.None
+        map.west=.Some(move b)
+        return 0
+    }
+    let done=0i32
+    if west_header_at(b,1798320081,WEST_LEFT) {
+        done+=af_window(mut b,mut t,AF_CAMERON_BOX,AF_CAMERON_CELLS,AF_CAMERON_INK,
+            AF_CAMERON_TILES,AF_CAMERON_PAIRS,undo)
+        done+=af_window(mut b,mut t,AF_SPRINGVALLEY_BOX,AF_SPRINGVALLEY_CELLS,AF_SPRINGVALLEY_INK,
+            AF_SPRINGVALLEY_TILES,AF_SPRINGVALLEY_PAIRS,undo)
+    }
+    map.west=.Some(move b)
+    map.solar.west=.Some(move t)
+    done
+}
+
+// Only for a disposable overview about to reload both MWLW sheets.
+// Keep neutral_west's entire original input check in force. The North
+// exposures reload independently of its already corrected SUN1 and RFS1.
+fn arenafield_before_neutral(mut map:South)->bool {
+    if map.survey_time!=1798320081 {return false}
+    if af_summerlin(mut map,true)!=3 {return false}
+    af_west(mut map,true)==2
+}
+
+fn arenafield_install(mut map:South)->i32 {
+    if map.survey_time!=1798320081 {return 0}
+    let total=af_summerlin(mut map,false)
+    total+=af_west(mut map,false)
+    if af_cashman(mut map) {total+=1}
+    if total>0 {
+        map.solar.shade=.None
+        map.solar.epoch= -1
+        map.level= -1
+    }
+    total
+}

@@ -1,0 +1,125 @@
+namespace projector
+
+// Cashman Field is on row zero of the North sheet. The playing surface
+// is soccer within the former baseball perimeter. Keep the independent
+// grandstand, its taller corner and the neighbouring Cashman Center.
+// Each state holds a four-ray RFS1 word plus its independent cover nibble.
+priv fn af_cash_check(r:RoofReceivers,mask:[u8],cols:u64,mode:i32)->bool {
+    if (mode!=1 && mode!=2) || cols<88 || cols>4224 || mask.len()<65*cols+88 ||
+            r.rows.len()!=VALLEY_H.to_u64()+1 || r.rows[0]!=0 {return false}
+    let left=AF_CASHMAN_BOX[0]
+    let old=0u64
+    let fresh=0u64
+    for y in 0u64..66 {
+        let row=[0u32;88]
+        let begin=r.rows[y].to_u64()
+        let end=r.rows[y+1].to_u64()
+        if begin>end || end>r.faces.len() {return false}
+        for j in begin..end {
+            let f=r.faces[j]
+            let col=f&0xffffffff
+            if col<left || col>=left+88 {continue}
+            if row[col-left]!=0 || f>>32==0 || f>>32==0xffffffff {return false}
+            row[col-left]=(f>>32).to_u32()
+            old+=1
+        }
+        for x in 0u64..88 {
+            let state=af_index(AF_CASHMAN_STATES,y*88+x)
+            let prior=AF_CASHMAN_FROM[state]
+            let next=AF_CASHMAN_TO[state]
+            // The overview reload replaces cover, but retains the
+            // already registered faces and corrected caster grid.
+            if mask[y*cols+x]!=(prior>>32).to_u8() {return false}
+            let expected=if mode==1 {prior} else {next}
+            if row[x]!=expected.to_u32() {return false}
+            if next.to_u32()!=0 {fresh+=1}
+        }
+        // The replacement cannot run into the next unread source row.
+        if fresh>old {return false}
+    }
+    fresh==1706 && ((mode==1 && old==3350) || (mode==2 && old==1706))
+}
+
+// Compact these rows in place. 478 new receiver positions had no old
+// entry because every original ray met a wall. Only move the suffix once.
+priv fn af_cash_faces(mut r:RoofReceivers) {
+    let left=AF_CASHMAN_BOX[0]
+    let dst=0u64
+    for y in 0u64..66 {
+        let first=r.rows[y].to_u64()
+        let end=r.rows[y+1].to_u64()
+        r.rows[y]=dst.to_u32()
+        for j in first..end {
+            let f=r.faces[j]
+            let col=f&0xffffffff
+            if col>=left && col<left+88 {continue}
+            r.faces[dst]=f
+            dst+=1
+        }
+        for x in 0u64..88 {
+            let id=af_index(AF_CASHMAN_STATES,y*88+x)
+            let h=AF_CASHMAN_TO[id]&0xffffffff
+            if h==0 {continue}
+            r.faces[dst]=(h<<32)|(left+x)
+            dst+=1
+        }
+    }
+    let src=r.rows[66].to_u64()
+    let tail=r.faces.len()-src
+    if tail!=0 {std.slice.copy_within(mut r.faces[..],dst,src,tail)}
+    r.faces.truncate(dst+tail)
+    let delta=(src-dst).to_u32()
+    for y in 66u64..r.rows.len() {r.rows[y]-=delta}
+}
+
+priv fn af_cash_paint(mut light:[u32],mut dark:[u32],mut mask:[u8],cols:u64) {
+    for y in 0u64..66 {
+        for x in 0u64..88 {
+            let k=y*88+x
+            let id=af_index(AF_CASHMAN_CELLS,k)
+            if id==0 {continue}
+            let ink=AF_CASHMAN_INK[id]
+            let pos=y*cols+x
+            let tone=grain(x.to_i32()/2,y.to_i32()/2)%7-3
+            light[pos]=tint((ink&0xffffff).to_u32(),tone)
+            dark[pos]=tint((ink>>24).to_u32(),tone/3)
+            mask[pos]=(AF_CASHMAN_TO[af_index(AF_CASHMAN_STATES,k)]>>32).to_u8()
+        }
+    }
+}
+
+priv fn af_cashman(mut map:South)->bool {
+    if !strip_matched(map) || map.solar.bands<2 {return false}
+    let start=AF_CASHMAN_BOX[0]
+    let offset=32+start
+    let cols=NORTH_COLS.to_u64()
+    let stride=SOLAR_W.to_u64()
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    let .Some(n)=move map.north else {
+        map.north=.None
+        map.solar.data=.Some(move sun)
+        return false
+    }
+    let old=move n.cover
+    n.cover=.None
+    let installed=false
+    if move old is .Some(mask) {
+        let cover=move mask
+        if n.survey_time==map.survey_time && cover.len()==NORTH_BAND &&
+                n.light.len()==NORTH_SIZE && n.dark.len()==NORTH_SIZE && sun.len()>=SOLAR_BASE {
+            let mode=af_mode(sun[offset..],stride,44,33,AF_CASHMAN_TILES,AF_CASHMAN_PAIRS)
+            if af_cash_check(map.solar.roofs,cover[start..],cols,mode) {
+                af_cash_paint(mut n.light[start..],mut n.dark[start..],mut cover[start..],cols)
+                if mode==1 {
+                    af_pairs(mut sun[offset..],stride,44,33,AF_CASHMAN_TILES,AF_CASHMAN_PAIRS,false)
+                    af_cash_faces(mut map.solar.roofs)
+                }
+                installed=true
+            }
+        }
+        n.cover=.Some(move cover)
+    }
+    map.north=.Some(move n)
+    map.solar.data=.Some(move sun)
+    installed
+}

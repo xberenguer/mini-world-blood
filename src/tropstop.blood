@@ -1,0 +1,81 @@
+namespace projector
+
+// West Tropicana at Decatur. Matte forecourt, pale panel roofs and the green edge of
+// Sinclair's fascia. The measured 5.0/5.5 m soffits both project to a
+// rise of three taps. No opaque wall, random window grid or sign text.
+priv fn trop_finish(m:u8,u:i32,v:i32)->u32 {
+    let noise=grain(u/2,v/2)%9-4
+    let day=match m {
+        1=>0x5d5150u32,2=>0xf1e9de,3=>0xc7c0b9,4=>0x19754e,5=>0x376048,
+        _=>if grain(u/4,v/3)%6<2 {0x968d7eu32} else {0xd1c2b2u32}
+    }
+    tint(day,noise)
+}
+
+priv fn trop_dusk(m:u8,u:i32,v:i32)->u32 {
+    match m {
+        1=>0x332e35u32,2=>0x524f4e,3=>0x3e4040,4=>0x479e6f,5=>0xeee1c4,
+        _=>if grain(u/4,v/3)%6<2 {0x302a2bu32} else {0x403936u32}
+    }
+}
+
+fn trop_stop(mut map:South)->bool {
+    if map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE || map.solar.bands<2 {return false}
+    let profile=Vec.filled(624,0u32)
+    if !neighbor_window(map.solar.roofs,364,1378,24,26,mut profile) ||
+            neighbor_stamp(profile)!=0xe5aeae745e11f4d3 {return false}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    for c in TROP_CAST {
+        let at=neighbor_tile(353+2*(c/8%25).to_i32(),1372+2*(c/200).to_i32())
+        if at>=sun.len() || sun[at]!=(c%8).to_u8() {map.solar.data=.Some(move sun);return false}
+    }
+    for c in TROP_CAST {
+        let at=neighbor_tile(353+2*(c/8%25).to_i32(),1372+2*(c/200).to_i32())
+        sun[at]=3
+    }
+    let mat=Vec.filled(8000,0u8)
+    for run in TROP_TAPS {
+        let start=(run>>8)&255
+        let end=(run>>16)&255
+        for u in start..end {mat[((run>>24)*100+u).to_u64()]=(run&255).to_u8()}
+    }
+    let faces=Vec.filled(2000,0xfefefefeu32)
+    for y in 0i32..40 {
+        for x in 0i32..50 {
+            let wx=354+x
+            let wy=1372+y
+            let i=(wy*MAP_W+wx-MAP_LEFT).to_u64()
+            let tile=neighbor_tile(wx,wy)+1
+            let mask=neighbor_open(wx,wy)
+            let paint=[map.light[i];4]
+            let dusk=[map.dark[i];4]
+            let roof=0u32
+            let shop=false
+            let edit=false
+            for j in 0u32..4 {
+                let u=x*2+(j%2).to_i32()
+                let v=y*2+(j/2).to_i32()
+                let m=mat[(v*100+u).to_u64()]
+                if m==0 {continue}
+                if m==6 {shop=true}
+                if m>1 && m<6 {edit=true}
+                let rise=if m==2 || m==3 {3u32} else if m==4 {255u32} else {0u32}
+                roof|=rise<<(8*j)
+                paint[j.to_u64()]=trop_finish(m,u,v)
+                dusk[j.to_u64()]=trop_dusk(m,u,v)
+            }
+            let open=(sun[tile]&mask)!=0
+            let back=wx>=367 && wx<=384 && wy>=1389 && wy<=1402 ||
+                wx>=376 && wx<=384 && wy>=1381 && wy<=1388
+            if !shop && !edit && !open && !back {continue}
+            map.light[i]=avg(avg(paint[0],paint[1]),avg(paint[2],paint[3]))
+            map.dark[i]=avg(avg(dusk[0],dusk[1]),avg(dusk[2],dusk[3]))
+            if shop || (!edit && (open || !back)) {continue}
+            if roof==0 {sun[tile]|=mask} else {sun[tile]&=255u8^mask}
+            faces[(y*50+x).to_u64()]=roof
+        }
+    }
+    replace_roof_window(mut map.solar.roofs,mut faces,354,1372,50,40)
+    map.solar.data=.Some(move sun)
+    true
+}
