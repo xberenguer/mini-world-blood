@@ -118,3 +118,47 @@ ASCII lights. These two December 31 samples are specific to the selected views a
 Do not infer citywide counts or live congestion. Recheck ordinary weekdays and weekends,
 all neighborhood approaches, posted restrictions, destination ownership, the road seams
 and the cost of distant views. The surveyed packet is Las Vegas only.
+
+## Local block coverage
+
+Reproduce the VLF1 edition against the exact private local block table.
+Use the build9 `blocks.tsv` with SHA-256
+`a5d8683b340bc48845850d0e7a1825a0793c04922d622ff578d0c629402ebc3c`.
+Keep the optional tab-separated prior ledger and resulting audit outside
+the checkout. The prior table has one `block` column, with one previously
+verified block ID per row. Omit it to compare against household uses alone.
+
+```sh
+python3 -m tools.neighborhood.valley_blocks "$CENSUS" "$BLOCKS" \
+  "$RELEASE/valley-flow.bin" "$REVIEW/coverage.tsv" --prior "$PRIOR"
+```
+
+The audit follows source vertices through each stored section. A skipped
+part of a long way cannot borrow coverage from its other end. A direction
+is complete only when that direction covers every nonzero chord of the
+block. Separate lane paths can contribute. Multiple appearances in one
+direction still count once. The output records a first witness, not every
+vehicle. The replay must exactly reproduce the supplied packet.
+
+The original 51,234 used household blocks and the separately checked
+274 prior blocks are disjoint. The latter comprise 101 regional, 59
+continuation, 26 district, 4 county and 84 resident-only blocks. Against
+the 127,101-way packet the 60,376 candidate blocks break down as follows.
+
+| Coverage | Distinct local blocks |
+|---|---:|
+| Earlier layers | 51,508 |
+| Added with all source directions covered | 3,712 |
+| Added with one complete direction out of two | 27 |
+| Added with partial coverage only | 47 |
+| No match in these layers | 5,082 |
+
+The combined set touches 55,294 blocks. This is geometry before demand,
+queues, occlusion and ASCII sampling. The earlier layers only require
+some overlap. This does not measure simultaneous traffic or complete
+trips. Of the unmatched blocks, 4,872 are private. The other 210 include
+127 on roads with a gate or barrier somewhere along them, 74 held by the
+through-lane filter and nine destination or vehicle restrictions. These
+are primary reasons and can overlap in the underlying tags. A turn-only
+approach needs a verified entry, legal exit and connected movement.
+Do not replace a turn-only lane with a through lane to raise the total.

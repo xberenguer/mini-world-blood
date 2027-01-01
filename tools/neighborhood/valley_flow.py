@@ -443,7 +443,8 @@ def density(rank, length, key, local):
 
 
 class Packet:
-    def __init__(self):
+    def __init__(self, observe=None):
+        self.observe = observe
         self.tiles = [[] for _ in range(ROWS*COLS)]
         self.runs = bytearray()
         self.points = bytearray()
@@ -479,6 +480,8 @@ class Packet:
             gap = 53600//count
             drift = (gap-1950)//2
             times = [signal[1]+j*gap+mix(key+j)%(1+2*drift)-first[-1][2] for j in range(count)]
+        emitted = [] if self.observe is not None else None
+        start = 0
         for i, (pts, length, ctl, closure, ids) in enumerate(sections):
             flags = int(i == 0) | (int(i+1 == len(sections)) << 1) | closure
             x, y, duration = zip(*pts)
@@ -488,9 +491,15 @@ class Packet:
             cells = list(buckets(box))
             if cells:
                 self.append(pts, times, exit_at, queue, flags, rank, box, cells, ids)
+                if emitted is not None:
+                    emitted.append((start, start + len(pts) - 1, len(self.runs)//RUN.size - 1))
                 self.counts[ctl[0] or 'uncontrolled'] += 1
                 self.counts['waits'] += sum(bool(x) for x in queue)
+            # Count chords, since adjacent sections share their end knot.
+            start += len(pts) - 1
             times = exit_at
+        if emitted is not None:
+            self.observe(edges, self.lanes, emitted)
 
     def append(self, pts, times, exits, gap, flags, rank, box, cells, ids):
         seq = len(self.runs)//RUN.size
@@ -530,11 +539,11 @@ class Packet:
                          index, ids, self.runs, self.points, self.slots))
 
 
-def build(db, *, partial=None):
+def build(db, *, partial=None, observe=None):
     stats = Counter()
     withheld = {}
     pieces = network(db, stats, withheld)
-    packet = Packet()
+    packet = Packet(observe)
     for chain, loop in net.successive(pieces, stats):
         for lane, seq in channel_runs(chain):
             start = 0
