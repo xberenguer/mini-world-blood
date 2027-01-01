@@ -1200,7 +1200,7 @@ The [Sphere gallery](https://www.thesphere.com/partnerships/gallery) and [XO/Art
 
 ### Dated Strip construction
 
-The [county look-aheads](docs/WORKZONES.md) schedule 17 overnight shifts between Reno Avenue and Four Seasons Drive. The scene keeps two through lanes in each direction, slows approaching cars and shows equipment and crews in the work area. Visit December 28 at 04:30 Pacific, then repeat after 09:00 to see the road clear. No further shifts are generated after January 8 without a new schedule.
+The [county look-aheads](docs/WORKZONES.md) schedule 27 overnight shifts between Reno Avenue and Four Seasons Drive. The scene keeps two through lanes in each direction, slows approaching cars and shows equipment and crews in the work area. Visit December 28 at 04:30 Pacific, then repeat after 09:00 to see the road clear. The last scheduled shift ends at 08:00 Pacific on January 22, 2027.
 
 On `6e700f4`, the release suites passed 598 Mac, 595 Linux and 577 portable checks. The hosts matched all 37 fixed scenes. A separate 192-frame comparison covered four camera parities with the roadworks active. For a future update, compare the next dated plans with both work blocks and holiday exceptions before extending the calendar.
 

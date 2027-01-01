@@ -13,9 +13,13 @@ Look for the loader carrying a green patch of turf. A worker pushes a saw below 
 | [Dec 14, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:80c68e04-ffe9-4093-8b79-53396e8dc805/original/as/LVB-CD-Wk1-LookAhead-Dec14.pdf) | Dec 14–17 | Dec 18 |
 | [Dec 21, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:73f8a1d4-5716-4295-b9df-524078a114f4/original/as/LVB-CD-Wk1-LookAhead-Dec21.pdf) | Dec 21–23 | — |
 | [Dec 28, 2026](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:71d7bd42-46bd-469a-a823-7570d3af81de/original/as/LVB-CD-Wk2-LookAhead-Dec28.pdf) | Dec 28–31 | — |
-| [Jan 4, 2027](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:9e874ab6-2957-4da4-9d0f-149c52cecd2f/original/as/LVB-CD-Wk3-LookAhead-Jan-4.pdf) | Jan 4–7 | Jan 8 |
+| [Jan 4, 2027](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:40b07abb-217e-4fd9-bea0-a94d3cf7b60a/original/as/LVB-CD-Wk1-LookAhead-Jan-4.pdf) | Jan 4–7 | Jan 8 |
+| [Jan 11, 2027](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:076c2d58-dc1a-44c9-957d-cfce0e0d7841/original/as/LVB-CD-Wk2-LookAhead-Jan-11.pdf) | Jan 11–14 | Jan 15 |
+| [Jan 18, 2027](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:5ecf562b-8990-45b7-92a5-95a5615a012e/original/as/LVB-CD-Wk3-LookAhead-Jan-18.pdf) | Jan 18–21 | Jan 22 |
 
-The [county holiday calendar](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:6e7ff87b-b0d9-424c-8ab7-f211afd80812/original/as/LVB-CD-Calendar-2026-Dec.pdf) confirms the Christmas and New Year breaks. The dated rules expire after the morning of January 8. Future years do not repeat this program. The locations of cones, equipment, crew activity and queue lengths are estimates. The city cannot confirm an active closure or provide travel directions.
+The plans checked January 1 cover Tropicana Avenue to Four Seasons Drive for the weeks of January 4 and 11. The January 18 plan starts at Reno Avenue. Only the two blocks from Reno through Mandalay Bay Road to Four Seasons are modeled. The additional section north of Reno and the planting work in the first two January plans still need separate review.
+
+The [county holiday calendar](https://www.clarkcountynv.gov/adobe/assets/urn:aaid:aem:6e7ff87b-b0d9-424c-8ab7-f211afd80812/original/as/LVB-CD-Calendar-2026-Dec.pdf) confirms the Christmas and New Year breaks. The dated rules expire at 08:00 PST on January 22, 2027. Future years do not repeat this program. The locations of cones, equipment, crew activity and queue lengths are estimates. The city cannot confirm an active closure or provide travel directions.
 
 ## Locations and visible work
 
@@ -46,7 +50,7 @@ At each bay the outside cone line moves inward over 48 m, then returns to the cu
 
 [See the shift just after midnight](https://xberenguer.github.io/mini-world-blood/#view=1798444897320,1600,1120) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/work-crew-view.webp?v=75324cd) · Dec 28, 2026 · 12:01:37.32 AM
 
-All four weekly plans list the same four jobs. The [crew model](../src/workzonecrew.blood) assigns those jobs to the existing bays. The weekly plans leave the exact locations, tools, personnel and sequence unspecified. These are simulated work cycles. Watch the equipment end of each bay while the helper walks the 14 m supply route to the truck and back.
+All six weekly plans include the four jobs below. The [crew model](../src/workzonecrew.blood) assigns those jobs to the existing bays. The weekly plans leave the exact locations, tools, personnel and sequence unspecified. These are simulated work cycles. Watch the equipment end of each bay while the helper walks the 14 m supply route to the truck and back.
 
 | Bay in metres | Simulated activity | Equipment reference |
 | --- | --- | --- |
@@ -71,7 +75,9 @@ Cones and crews leave by the advertised finish. Cars already delayed retain thei
 
 Use the southern map and pan `(1540,1120)` near Luxor. December 28, 2026 at 04:30 PST (`1798461000000` ms UTC) shows the night shift. At 07:30 (`1798471800000`) the crews are still working. At 09:00 (`1798477200000`) equipment has cleared, with residual queue delays possible. At 11:00 (`1798484400000`) the normal road model has fully resumed. December 27 is a quiet Sunday. After the December 28 crew leaves, the next shift is December 29 at midnight.
 
-Run `blood test --release -k "South road work"` for [work zone tests](../src/workzonetests.blood) covering all 17 starts, 151 scheduled hours, the holiday gaps, two early finishes, no repetition, gate ordering, deck visibility, lane spacing, all other roads and frame-for-frame reconstruction at four half-camera alignments.
+At the same camera, compare January 10 at 04:30 PST (`1799584200000`) with January 11 at 04:30 (`1799670600000`). On January 22, compare 07:59:15 (`1800633555000`) with 08:00 (`1800633600000`) as the last crew clears. At 08:35 (`1800635700000`) the queue reconstruction window has ended.
+
+Run `blood test --release --guard -k "South road work"` for [work zone tests](../src/workzonetests.blood) covering all 27 starts, 239 scheduled hours, the holiday gaps, four early finishes, no repetition, gate ordering, deck visibility, lane spacing, all other roads and frame-for-frame reconstruction at four half-camera alignments.
 
 At the same camera on December 28, watch from 04:30:00 to 04:30:18 PST (`1798461000000` to `1798461018000`). Look around display position (1499, 905) for the turf load and just below at (1501, 934) for the gutter saw. At 07:30:18 (`1798471818000`) the crew continues without the white task lamps. The [crew checks](../src/workzonecrewtests.blood) cover clearances, pauses and day and night motion after ASCII projection.
 

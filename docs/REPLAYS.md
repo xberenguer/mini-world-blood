@@ -181,7 +181,7 @@ For example, `./projector --view-proof 1798467062000 4160 789` follows a simulat
 
 | Pacific time | Place and moment | What moves | Camera · focus | Play · frame arguments |
 |---|---|---|---|---|
-| 7:59:15 AM | **South Strip** · The cone line fades at shift end | The last planned southbound restriction ends at 8 AM. The model fades the cone lights over the final 90 seconds. *Planned work · modeled clearing* | (1600, 1120) · (1093, 682) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799423955000,1600,1120) · `1799423955000 1600 1120` |
+| 7:59:15 AM | **South Strip** · The cone line fades at shift end | The Friday restriction ends at 8 AM. The model fades the cone lights over the final 90 seconds. *Planned work · modeled clearing* | (1600, 1120) · (1093, 682) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799423955000,1600,1120) · `1799423955000 1600 1120` |
 | 7:34:03.375 PM | **Sphere** · Eagles · from parking to the plaza | The first modeled parking arrival is followed by a group of three starting the walk to the plaza. *Parking pass · modeled walk* | (0, 0) | [Play](https://xberenguer.github.io/mini-world-blood/#view=1799465643375,0,0) · `1799465643375 0 0` |
 
 ## Sunday, January 10, 2027
