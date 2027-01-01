@@ -1,0 +1,80 @@
+namespace projector
+
+// Protect the projected face, not the ground footprint. A raised receiver
+// can be a roof or a wall, and an unoriented wall can have direction zero.
+// Keep the actual winning samples while the projectors still know which.
+struct PremisesOcclusion {
+    north:u64=0,district:u64=0,full:u64=0,edge:u64=0
+}
+
+@inline
+priv fn premises_district_wall(b:DistrictBlock,x:i32,y:i32)->u8 {
+    if x<b.x || y<b.y || x>=b.x+b.w || y>=b.y+b.h {return 0}
+    let i=((y-b.y)*b.w+x-b.x).to_u64()
+    if i<b.wall.len() {b.wall[i]} else {0}
+}
+
+@inline
+priv fn premises_wall_count(mask:u8)->u8 {
+    (mask&1)+((mask>>1)&1)+((mask>>2)&1)+((mask>>3)&1)
+}
+
+@inline
+priv fn premises_wall_alpha(alpha:u8,n:u8)->u8 {
+    ((alpha.to_u32()*(4-n.to_u32())+2)/4).to_u8()
+}
+
+// Only suppress day-only survey material at grade, including deltas.
+// Keep independently registered structures, solar arrays and night art.
+// Prepare coverage once for all camera positions and all zooms.
+fn premises_protect(mut paint:[u8],map:South)->PremisesOcclusion {
+    let proof=PremisesOcclusion{}
+    let north=map.solar.roofs.rise_walls.len()==RISE_SIZE
+    let district=map.solar.south_district
+    if !north && !district {return proof}
+    for id in 0u64..PREMISE_TILES {
+        let begin=flow_word(paint,32+4*id)
+        let end=flow_word(paint,36+4*id)
+        if begin==end {continue}
+        let tx=VALLEY_TILE_LEFT+(id%128).to_i32()*256
+        let ty=VALLEY_TILE_TOP+(id/128).to_i32()*256
+        if ty+256<=RISE_TOP {continue}
+        for i in begin..end {
+            let p=PREMISE_FIRST+12*i
+            if paint[p+3]&127!=0 || std.bytes.load_u32_le(paint,p+8)!=0 {continue}
+            let x=tx+paint[p].to_i32()
+            let y=ty+paint[p+1].to_i32()
+            let walls=0u8
+            if north && x>=RISE_LEFT && x<RISE_LEFT+RISE_W && y>=RISE_TOP && y<0 {
+                walls=map.solar.roofs.rise_walls[((y-RISE_TOP)*RISE_W+x-RISE_LEFT).to_u64()]
+                if walls!=0 {proof.north+=1}
+            }
+            if district && y>=0 {
+                let mask=premises_district_wall(map.pecos_block,x,y)
+                if y<MAP_H {mask|=premises_district_wall(map.bay_block,x,y)}
+                else {mask|=premises_district_wall(map.silver_block,x,y)}
+                walls=premises_wall_count(mask)
+                if walls!=0 {proof.district+=1}
+            }
+            if walls==0 {continue}
+            if walls==4 {proof.full+=1} else {proof.edge+=1}
+            paint[p+2]=premises_wall_alpha(paint[p+2],walls)
+        }
+    }
+    proof
+}
+
+test "Survey coatings respect the four visible wall quarters without double-counting shared rays" {
+    assert premises_wall_alpha(197,0)==197
+    assert premises_wall_alpha(255,1)==191
+    assert premises_wall_alpha(255,2)==128
+    assert premises_wall_alpha(255,3)==64
+    assert premises_wall_alpha(255,4)==0
+    assert premises_wall_count(3|6)==3
+    let b=DistrictBlock{x:5,y:7,w:2,h:1,wall:Vec.filled(2,11u8)}
+    assert premises_district_wall(b,5,7)==11
+    assert premises_district_wall(b,6,7)==11
+    assert premises_district_wall(b,7,7)==0
+    assert premises_district_wall(b,4,7)==0
+    assert premises_district_wall(b,5,8)==0
+}

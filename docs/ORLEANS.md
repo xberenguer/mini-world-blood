@@ -44,6 +44,10 @@ gave a median of 1.72. The three June exposures count as one night.
 Several highlights clip to white. That comparison tests the overall
 balance of a block and cannot establish lamp power or individual hues.
 
+### Desktop material check
+
+The daylight roof uses the stepped casino outline and broad equipment banks visible in the overhead view. Panel spacing, grille detail and finishes are estimated. The west and south wings have separate recessed glazing tones. The night pass softens the brighter architectural lighting during registration while leaving the dark roof, window recesses and roadside display independent. Compare both wings at the December noon and evening cameras above and repeat at a wider field.
+
 ## Roadside evidence
 
 [The operator](https://orleans.boydgaming.com/explore/directions) gives

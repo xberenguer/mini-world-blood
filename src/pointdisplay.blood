@@ -79,7 +79,7 @@ priv fn point_display_piers(u:f64,h:f64,day:u32)->u32 {
     twilight(0xf4dabb,0x78483d,day)
 }
 
-priv fn point_display_ink(ray:PointDisplayRay,y:i32,day:u32)->u32 {
+priv fn point_display_ink(ray:PointDisplayRay,y:i32,day:u32,phase:i64)->u32 {
     let h=(ray.base-y.to_f64())/0.55
     let u=ray.across
     let edge=std.f64.abs(u)
@@ -94,29 +94,35 @@ priv fn point_display_ink(ray:PointDisplayRay,y:i32,day:u32)->u32 {
     if ledge {return twilight(0xffecd3,0xffdfa1,day)}
     if h<19.6 {return point_display_piers(u,h,day)}
     if h>40.7 && edge<11.8 {return twilight(0xc34338,0xff2c19,day)}
-    // The April 2026 night approach clips to blue-white. Resolve only
-    // the aperture light. The recording supplies no readable spot or timing.
-    if point_video(u,h) {return twilight(0xaab9ca,0xd6efff,day)}
+    // The footage resolves the opening only. Play the reviewed Wynn
+    // program on an independent offset, aligned with the sloping sill.
+    if point_video(u,h) {
+        let col=(u*256.0/21.8).to_i32()
+        let row=((30.25-h)*256.0/19.1).to_i32()
+        return wynn_spots(col,row,phase%64000+11300,day)
+    }
     twilight(0xffedd0,0xffdd96,day)
 }
 
 fn point_display(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
-        p:Pan,clock:DistrictClock,t:VegasTime,level:i32) {
+        p:Pan,clock:DistrictClock,level:i32,join:MotionJoin) {
     if !p.valley || p.x<=7408-2560 || p.x>7425 || p.y<=5661-1664 || p.y>5700 {return}
     if pix.len()!=2560*1664 || keys.len()<512*238 || site.mask.len()!=(POINT_W*POINT_H).to_u64() {return}
-    let _=clock
-    let _=t
-    point_display_strokes(mut pix,mut keys,mut tiles,site,p,level,0)
+    point_display_strokes(mut pix,mut keys,mut tiles,site,p,level,clock.phase,join,0)
 }
 
 priv fn point_display_strokes(mut pix:[u32],mut keys:[u64],mut tiles:u64,site:PointSite,
-        p:Pan,level:i32,pitch:i32) {
+        p:Pan,level:i32,phase:i64,join:MotionJoin,pitch:i32) {
     let day=std.num.clamp(level/256,0,256).to_u32()
     for x in std.num.max(7408,p.x)..std.num.min(7426,p.x+2560) {
         let ray=point_display_ray(x)
         for y in std.num.max(5661,p.y)..std.num.min(5701,p.y+1664) {
             if !point_display_solid(ray,y) || point_mask(site,x,y)!=.Open {continue}
-            let ink=point_display_ink(ray,y,day)
+            let ink=point_display_ink(ray,y,day,phase)
+            if join.weight>0 && join.weight<=256 && !ray.side &&
+                    point_video(ray.across,(ray.base-y.to_f64())/0.55) {
+                ink=twilight(point_display_ink(ray,y,day,join.outgoing),ink,join.weight)
+            }
             wide_stroke(mut pix,mut keys,mut tiles,x-p.x,y-p.y,ink,256,pitch)
         }
     }
@@ -137,19 +143,21 @@ test "South Point I-15 marquee keeps the cap, west return and open arch in surve
             if !point_display_hit(x,y) {continue}
             total+=1
             if !ray.side && point_video(ray.across,(ray.base-y.to_f64())/0.55) {
-                let night=point_display_ink(ray,y,0)
-                let noon=point_display_ink(ray,y,256)
-                assert night==0xd6efff && noon==0xaab9ca
-                assert point_display_ink(ray,y,128)==twilight(noon,night,128)
+                let night=point_display_ink(ray,y,0,0)
+                let noon=point_display_ink(ray,y,256,0)
+                assert night!=0 && noon!=0
+                assert point_display_ink(ray,y,128,500)==point_display_ink(ray,y,128,-63500)
+                assert night==point_display_ink(ray,y,0,64000)
                 aperture+=1
             }
         }
     }
     assert total==523 && aperture==116
     let front=point_display_ray(7418)
-    assert point_display_ink(front,5671,0)==0xff2c19
-    assert point_display_ink(front,5673,0)==0xffdfa1
-    assert luma(point_display_ink(front,5674,0))>luma(point_display_ink(front,5673,0))
+    assert point_display_ink(front,5671,0,0)==0xff2c19
+    assert point_display_ink(front,5673,0,0)==0xffdfa1
+    assert point_display_ink(front,5674,0,0)!=point_display_ink(front,5674,0,8000)
+    assert point_display_ink(front,5673,0,8000)==0xffdfa1
 }
 
 test "South Point I-15 marquee holds registration and printable damage across camera half-steps" {
@@ -164,7 +172,7 @@ test "South Point I-15 marquee holds registration and printable damage across ca
         let tiles=0u64
         for k in mut keys {k=1}
         clear_damage(mut keys)
-        point_display(mut pix,mut keys,mut tiles,site,p,DistrictClock{now:now,phase:now},t,t.sunlight)
+        point_display(mut pix,mut keys,mut tiles,site,p,DistrictClock{now:now,phase:now},t.sunlight,MotionJoin{})
         let hits=0i32
         let changes=0i32
         for j in 0u64..720 {
@@ -174,7 +182,11 @@ test "South Point I-15 marquee holds registration and printable damage across ca
             let at=(y*2560+x).to_u64()
             let c=pix[at]
             if i==0 {reference[j]=c}
-            if c!=reference[j] {changes+=1}
+            if c!=reference[j] {
+                let ray=point_display_ray(x+p.x)
+                assert i==4 && !ray.side && point_video(ray.across,(ray.base-(y+p.y).to_f64())/0.55)
+                changes+=1
+            }
             assert (c!=0)==point_display_hit(x+p.x,y+p.y)
             if c==0 {continue}
             let col=x/5
@@ -185,7 +197,7 @@ test "South Point I-15 marquee holds registration and printable damage across ca
             hits+=1
             if i!=5 {pix[at]=0}
         }
-        assert changes==0
+        if i==4 {assert changes>100 && changes<=116} else {assert changes==0}
         if i==5 {assert hits>0 && hits<523} else {assert hits==523}
     }
     ascii_finish(mut pix,keys)
