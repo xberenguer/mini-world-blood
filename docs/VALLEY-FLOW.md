@@ -162,3 +162,22 @@ through-lane filter and nine destination or vehicle restrictions. These
 are primary reasons and can overlap in the underlying tags. A turn-only
 approach needs a verified entry, legal exit and connected movement.
 Do not replace a turn-only lane with a through lane to raise the total.
+
+## Lamp exposure and service vehicles
+
+VLF1 now dims its headlamp input to 156/256 and its tail lamp input to
+138/256 after dark. The initial profile boosted both to keep isolated cars
+visible. The extra traffic made adjacent red lights run together. These
+are visual estimates for this ASCII scale. The amount eases to zero by
+daylight level 160. The body, queue, heading and brake response remain
+independent. Other rosters keep their lamp settings.
+
+The simulated population includes occasional red and blue patrol bars,
+red and warm-white ambulance bars and amber and warm-white roadside
+assistance bars. These are ticket-based illustrations, not an incident
+feed, agency identification or a claim of actual emergency activity.
+They do not alter a route or add a vehicle. A single pulse rises and falls,
+then goes dark before the other color. Native and wide views use the same
+time and role. The wider view integrates the light into the vehicle.
+Check the two busy cameras above by day, dusk and night, plus the city edge.
+Keep the beacons subtle and avoid a repeated flash along the whole queue.

@@ -1,0 +1,74 @@
+namespace projector
+
+// Only the dense VLF1 roster needs this exposure adjustment. At the
+// closest zoom several cars can light the same final character. Preserve
+// the existing daytime switch, driver orientation and change under braking.
+@inline
+fn flow_lamp_power(value:i32,night:i32,rear:bool)->i32 {
+    let loss=if rear {118i32} else {100}
+    (value*(65536-loss*night)+32768)/65536
+}
+
+// Small modeled subset of the existing trips. No live incident data,
+// new vehicles or changes to lane choice. One stable role per ticket.
+fn flow_service(ticket:i64)->i32 {
+    let k=auto_seed(ticket,9487)
+    if k<385 {1} else if k<690 {2} else if k<1100 {3} else {0}
+}
+
+// A compact alternating pulse with dark time between the two lamps.
+// Keep hue and power together so both lenses use the same clock.
+fn flow_beacon(ticket:i64,ms:i64)->u32 {
+    let role=flow_service(ticket)
+    if role==0 {return 0}
+    let seed=auto_seed(ticket,9471)
+    let half=if role==3 {780+seed%101} else {572+seed%97}
+    let period=half.to_i64()*2
+    let phase=(((ms%period+seed.to_i64())%period+period)%period).to_i32()
+    let local=phase%half
+    let gain=lamp_fade(local,114)*lamp_fade(half-local-76,198)/256
+    if gain==0 {return 0}
+    let hue=if phase<half {
+        if role==3 {0xff9c26u32} else {0xff3039u32}
+    } else if role==1 {0x286bffu32} else {0xffeed2u32}
+    let peak=if phase>=half && role!=1 {133i32} else {196}
+    hue|(((gain*peak+128)/256).to_u32()<<24)
+}
+
+test "Dense headlights and running tails retain direction and ease off only at night" {
+    let normal=SouthCar{paint:98,body:.Personal}
+    let local=SouthCar{paint:98,body:.Personal,valley:true}
+    for dy in [ -16i32,0,16] {
+        let day=road_ink(local,dy,256,true)
+        let old=road_ink(normal,dy,256,true)
+        assert day.ruby==old.ruby && day.white==old.white && day.roof==old.roof
+        let before=road_ink(normal,dy,0,true)
+        let dark=road_ink(local,dy,0,true)
+        assert dark.white<before.white && dark.ruby<before.ruby
+    }
+    let tail=road_ink(local, -16,0,true)
+    local.brake=122
+    assert road_ink(local, -16,0,true).ruby>tail.ruby
+    assert road_ink(local,16,0,true).white>tail.white
+}
+
+test "Model service pulses have independent phases, dark intervals and two hues" {
+    let counts=[0i32;4]
+    for j in 0i64..20000 {
+        let ticket=flow_ticket(320+j,j)
+        let kind=flow_service(ticket)
+        counts[kind.to_u64()]+=1
+        if kind==0 {assert flow_beacon(ticket,47225)==0;continue}
+        let seed=auto_seed(ticket,9471)
+        let half=(if kind==3 {780+seed%101} else {572+seed%97}).to_i64()
+        let origin=2*half*10000-seed.to_i64()
+        let a=flow_beacon(ticket,origin+180)
+        let b=flow_beacon(ticket,origin+half+180)
+        assert a>>24==196 && (a&0xffffff)!=(b&0xffffff)
+        assert flow_beacon(ticket,origin+half-20)==0
+        assert flow_beacon(ticket,origin+2*half+180)==a
+        assert (a&0xffffff)==(if kind==3 {0xff9c26u32} else {0xff3039u32})
+        assert (b&0xffffff)==(if kind==1 {0x286bffu32} else {0xffeed2u32})
+    }
+    assert counts[0]>19930 && counts[1]>0 && counts[2]>0 && counts[3]>0
+}
