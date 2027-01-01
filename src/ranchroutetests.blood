@@ -1,0 +1,174 @@
+namespace projector
+
+priv fn ranch_xy(p:RoadPoint)->MapPin {
+    site_metres(harmony_origin(),2.0*p.x+0.5,2.0*p.y+0.5)
+}
+
+priv fn ranch_same(a:RanchRoute,b:RanchRoute) {
+    assert a.p.x==b.p.x && a.p.y==b.p.y && a.p.dx==b.p.dx && a.p.dy==b.p.dy
+    assert a.brake==b.brake && a.fade==b.fade && a.reverse==b.reverse && a.parked==b.parked
+}
+
+test "Ranch route keeps one curb and stall after the crossings, backing out and seeking" {
+    let home=ranch_route(false,0,0)
+    let parked=ranch_route(true,0,0)
+    let a=ranch_xy(home.p)
+    let b=ranch_xy(parked.p)
+    assert home.parked && home.brake==0 && parked.parked && parked.brake==0
+    assert std.f64.abs(a.x+225.0)<0.01 && std.f64.abs(a.y+415.4)<0.01
+    assert std.f64.abs(b.x-20.0)<0.01 && std.f64.abs(b.y-75.0)<0.01
+    for pad in [0i32,1,7337,12000,13000,-1] {
+        let delay=std.num.clamp(pad,0,12000)
+        let to=ranch_duration(false,pad)
+        let from=ranch_duration(true,pad)
+        assert to==196200+delay && from==226700+delay
+        ranch_same(home,ranch_route(true,from,pad))
+        ranch_same(parked,ranch_route(false,to,pad))
+        for ms in [1i32,1000,3100,5999] {
+            let q=ranch_route(false,to-ms,pad)
+            let r=ranch_route(true,ms,pad)
+            assert q.p.x==r.p.x && q.p.y==r.p.y && q.p.dx==r.p.dx && q.p.dy==r.p.dy
+            assert !q.reverse && r.reverse
+        }
+        for back in [false,true] {
+            let span=ranch_duration(back,pad)
+            let gate=if back {54800i32} else {148500}
+            let hold=ranch_route(back,gate,pad)
+            let pose=ranch_xy(hold.p)
+            assert hold.brake==256 && !hold.parked
+            // Stop clear of the known crosswalk on the correct one-way.
+            if back {assert pose.x<91.21-6.0 && pose.y>52.0 && pose.y<53.1 && hold.p.dx>0.0}
+            else {assert pose.x>91.46+3.5 && pose.y>63.0 && pose.y<64.5 && hold.p.dx<0.0}
+            for ms in [0i32,250,900,delay,delay+999] {
+                ranch_same(hold,ranch_route(back,gate+ms,pad))
+            }
+            for ms in [gate+7200,gate-7000,1,gate-1,gate+2600,gate+7200] {
+                let t=if ms>=gate {ms+delay} else {ms}
+                ranch_same(ranch_route(back,t,pad),ranch_route(back,ms,0))
+            }
+            for ms in [ -2147483647i32,-1,span+1,2147483647] {
+                assert ranch_route(back,ms,pad).fade==0
+            }
+        }
+    }
+}
+
+test "Ranch route stays in lane and traverses each turn without jumps or spinning at stops" {
+    for back in [false,true] {
+        let span=ranch_duration(back,12000)
+        let prev=ranch_route(back,0,12000)
+        let q=ranch_xy(prev.p)
+        let distance=0.0
+        let pyle=0i32
+        let gilespie=0i32
+        let old_e=0.0
+        let old_n=0.0
+        let ms=20i32
+        while ms<=span {
+            let curr=ranch_route(back,ms,12000)
+            let a=ranch_xy(curr.p)
+            let e=a.x-q.x
+            let n=a.y-q.y
+            let d=std.f64.sqrt(e*e+n*n)
+            // Below 12 m/s, below 3 m/s² and a unit axis even at rest.
+            assert d<0.24
+            let u=e-old_e
+            let v=n-old_n
+            assert u*u+v*v<0.0012*0.0012
+            assert std.f64.abs(curr.p.dx*curr.p.dx+curr.p.dy*curr.p.dy-1.0)<0.000001
+            assert curr.p.dx*prev.p.dx+curr.p.dy*prev.p.dy>0.998
+            assert curr.fade==256 && curr.brake>=0 && curr.brake<=256 && curr.parked==(ms==span)
+            if d>0.00001 {
+                let dot=(curr.p.x-prev.p.x)*curr.p.dx+(curr.p.y-prev.p.y)*curr.p.dy
+                assert (dot<0.0)==(back && ms<=6000)
+            }
+            // Same mapped streets each way, different sides of their axes.
+            if a.y< -560.0 && a.x> -140.0 && a.x<20.0 {
+                if back {assert a.y> -573.0 && e<0.0} else {assert a.y< -574.0 && e>0.0}
+                pyle+=1
+            }
+            if a.x>80.0 && a.y> -345.0 && a.y< -315.0 {
+                if back {assert a.x<96.5 && n<0.0} else {assert a.x>98.0 && n>0.0}
+                gilespie+=1
+            }
+            assert a.x> -263.0 && a.x<106.0 && a.y> -577.0 && a.y<105.0
+            distance+=d
+            old_e=e
+            old_n=n
+            prev=curr
+            q=a
+            ms+=20
+        }
+        assert pyle>650 && gilespie>120
+        if back {assert distance>1321.0 && distance<1324.0}
+        else {assert distance>1240.0 && distance<1243.0}
+    }
+}
+
+test "Ranch route walk begins beside the same car and stays clear of the community roof" {
+    let car=ranch_parked()
+    for center in [false,true] {
+        let n=ranch_walk_ms(center)/100
+        let q=ranch_walk(center,0.0)
+        assert q.x==2.0*car.x+0.5 && q.y==2.0*car.y+0.5
+        for i in 1i32..=n {
+            let p=ranch_walk(center,i.to_f64()/n.to_f64())
+            let a=site_metres(harmony_origin(),p.x,p.y)
+            let b=site_metres(harmony_origin(),q.x,q.y)
+            let e=a.x-b.x
+            let v=a.y-b.y
+            let d=std.f64.sqrt(e*e+v*v)
+            assert d>0.075 && d<0.13
+            assert p.x>=8080.2 && ranch_height(a.x,a.y)==0
+            q=p
+        }
+        if center {assert std.f64.abs(q.x-8080.25)<0.01 && std.f64.abs(q.y-5150.56)<0.01}
+        else {assert std.f64.abs(q.x-8163.84)<0.01 && std.f64.abs(q.y-5200.35)<0.01}
+    }
+}
+
+test "Ranch route yields for the full pedestrian crossing and resumes after clearance" {
+    for back in [false,true] {
+        let hold=if back {54800i32} else {148500}
+        let cut=if back {52.28f64} else {63.84}
+        for age in [ -2147483647i32, -1,0,hold-2000,hold,hold+5000,2147483647] {
+            assert ranch_crossing(back,age,0) is .None
+            assert ranch_cross_power(back,age,0)==0
+        }
+        for pad in [1i32,2500,6000,9000,12000,2147483647] {
+            let delay=std.num.min(pad,12000)
+            let pass=hold+delay-2000
+            let first=pass-(if back {19175i32} else {32238})
+            let release=hold+delay+(if back {1500i32} else {1000})
+            for t in [ -2147483647i32,first-1,first+42000,2147483647] {
+                assert ranch_crossing(back,t,pad) is .None
+                assert ranch_cross_power(back,t,pad)==0
+            }
+            let last=if back {76.0f64} else {24.0}
+            for i in 0i32..1680 {
+                let age=first+i*25
+                let .Some(pin)=ranch_crossing(back,age,pad) else {assert false;return}
+                let walk=site_metres(harmony_origin(),pin.x,pin.y)
+                let car=ranch_route(back,age,pad)
+                let loc=ranch_xy(car.p)
+                let dx=walk.x-loc.x
+                let dy=walk.y-loc.y
+                assert dx*dx+dy*dy>3.8*3.8
+                assert if back {walk.y<last} else {walk.y>last}
+                last=walk.y
+                if std.f64.abs(walk.y-cut)<2.4 {
+                    assert ranch_cross_power(back,age,pad)==256
+                    assert age<release
+                }
+                if age>=hold && age<=release {assert car.brake==256}
+            }
+            let .Some(lane)=ranch_crossing(back,pass,pad) else {assert false;return}
+            let .Some(clear)=ranch_crossing(back,release,pad) else {assert false;return}
+            let a=site_metres(harmony_origin(),lane.x,lane.y)
+            let b=site_metres(harmony_origin(),clear.x,clear.y)
+            assert std.f64.abs(a.y-cut)<0.01 && std.f64.abs(b.y-cut)>3.5
+            let .Some(repeat)=ranch_crossing(back,pass,pad) else {assert false;return}
+            assert lane.x==repeat.x && lane.y==repeat.y
+        }
+    }
+}

@@ -1,0 +1,106 @@
+namespace projector
+
+// Foreground people and moving vehicles are sampled on the current
+// lens, before rain, cloud and the final printable fit. A distant shirt
+// otherwise goes through three filters (source plate, page and cell).
+@derive(Copy)
+struct StripLens {x:i32=0,y:i32=0,n:i32=128}
+
+fn strip_screen(q:StripLens,x:f64,y:f64)->MapPin {
+    MapPin{x:wide_axis(x,VALLEY_TILE_LEFT,q.x,q.n).to_f64()/256.0,
+        y:wide_axis(y,VALLEY_TILE_TOP,q.y,q.n).to_f64()/256.0}
+}
+
+// A single bilinear footprint. Fade rather than quantising a moving
+// item to the nearest character. All four taps are independently clipped.
+fn strip_sample(mut dst:[u32],x:f64,y:f64,color:u32,alpha:i32) {
+    if alpha<=0 || x<= -1.0 || x>=1280.0 || y<= -1.0 || y>=832.0 {return}
+    let left=std.f64.floor(x).to_i32()
+    let top=std.f64.floor(y).to_i32()
+    let fx=std.f64.round((x-left.to_f64())*256.0).to_i32()
+    let fy=std.f64.round((y-top.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let row=top+j
+        if row<0 || row>=832 {continue}
+        for i in 0i32..2 {
+            let col=left+i
+            if col<0 || col>=1280 {continue}
+            let a=(if j==0 {256-fy} else {fy})*(if i==0 {256-fx} else {fx})
+            let w=std.num.min(256,(a*alpha+32768)/65536)
+            let k=(row*1280+col).to_u64()
+            dst[k]=twilight(color,dst[k],w.to_u32())
+        }
+    }
+}
+
+// Keep the contrast of the small shaded side of a person. The shadow
+// and shoulder share one footprint as they become unresolved. Attenuate
+// with distance, including at full valley fit. Never add a light source.
+fn strip_silhouette(mut out:[u32],q:StripLens,x:f64,y:f64,cloth:u32,light:i32,power:i32) {
+    if power<=0 {return}
+    let at=strip_screen(q,x,y)
+    let f=128.0/q.n.to_f64()
+    let daylight=light.to_u32()
+    let shade=twilight(0x1a1520,0x100e19,daylight)
+    let height=0.92*f
+    let foot=std.f64.round(power.to_f64()*(0.25+0.73*std.f64.sqrt(f))).to_i32()
+    // The jacket already responds to the sun at 1×. Let the underside
+    // lose contrast at dusk instead of darkening the jacket twice.
+    // Preserve a little reflected street light across the shoulder.
+    let fabric=twilight(cloth,0x39313d,104+152*daylight/256)
+    let under=foot*(96+light*160/256)/256
+    strip_sample(mut out,at.x,at.y+0.23*f,shade,under+under/3)
+    strip_sample(mut out,at.x-0.20*f,at.y-0.24*f,shade,under)
+    strip_sample(mut out,at.x,at.y-height,fabric,foot)
+}
+
+fn strip_daylight_detail(mut out:[u32],q:StripLens,point:RoadPoint,paint:i32,light:i32,fade:i32) {
+    // The source already carries glass and lamps. Resolve the contrast
+    // lost from a sub-sample roof, never a second motor or a lamp halo.
+    if q.n<=160 || fade==0 {return}
+    let at=strip_screen(q,point.x,point.y-0.48)
+    let scale=128.0/q.n.to_f64()
+    let a=std.f64.round(fade.to_f64()*(0.27+0.67*std.f64.sqrt(scale))).to_i32()
+    let power=a*wide_fraction(q.n,160,300).to_i32()/256
+    let roof=car_roof(paint,light)
+    let material=if luma(roof)>112 {twilight(0xfff2d9,roof,(80*light/256).to_u32())}
+        else {twilight(0x100f19,roof,124)}
+    strip_sample(mut out,at.x,at.y,material,power)
+}
+
+// Restore fine motion only within a live, registered Strip view. A
+// home-centred pan and a regional pan use the same clock and coordinates.
+fn strip_distant(mut out:[u32],mut cache:ProjectionCache,day:[u32],q:StripLens,
+        now:i64,phase:i64,t:VegasTime) {
+    if q.n<=128 || out.len()!=1280*832 ||
+            !wide_event_visible(MapBox{left:336,top:480,right:1030,bottom:831},q.x,q.y,q.n) {return}
+    let none=[0u64;1]
+    let tiles=0u64
+    if strip_active_day(mut cache.routine,now,t) && strip_lot(day) {
+        let age=(now-cache.routine.origin).to_i32()
+        for v in cache.routine.visits {
+            let c=strip_motor_phase(v,age)
+            if c.visible>0 {strip_daylight_detail(mut out,q,c.point,v.party.paint,t.daylight,c.visible)}
+        }
+        strip_walkers(mut out,mut none[..0],mut tiles,cache.routine,day,now,t,Pan{},q)
+    }
+    if t.hour>=10 && t.hour<22 && strip_curb_registered(day) {
+        let v=strip_curb_visit(now,t,t.hour-10)
+        for i in 0i32..v.size {
+            let guest=strip_curb_walker(v,now,i)
+            if guest.shade==0 {continue}
+            let p=strip_curb_point(guest.progress)
+            strip_silhouette(mut out,q,p.0,p.1,guest_jacket(guest.tag,t.daylight),t.daylight,guest.shade)
+        }
+    }
+    let cab=strip_curb_taxi_at(mut cache.park_cab,now)
+    let taxi=strip_curb_taxi_pose(cab,now)
+    if taxi.fade>0 && park_taxi_registered(day) {
+        let p=park_taxi_point(taxi.metres)
+        if !park_taxi_cover(std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32()) {
+            strip_daylight_detail(mut out,q,p,cab.paint,t.daylight,taxi.fade)
+        }
+    }
+    aria_delivery(mut out,day,Pan{},now,phase,t,q)
+    curb202_layer(mut out,mut none[..0],mut tiles,day,Pan{},now,phase,t.daylight,mut cache.routine,q)
+}
