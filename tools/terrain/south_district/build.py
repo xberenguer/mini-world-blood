@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import airfield, dewey, grounds, recent, roofs, rvpark
+from . import airfield, approach, dewey, grounds, recent, roofs, rvpark
 from .grid import AIRFIELD, BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
@@ -53,6 +53,8 @@ def panel(root, block, names, ways, stats):
         take = raised[..., 0] != 0
         base[take] = raised[take]
         dewey.campus(grid, base)
+        if name == "delta":
+            approach.clear(grid, base, grounds.controls(grid)[0])
         if name == "silver":
             recent.veil(grid, base, field)
             rvpark.apply(grid, base, field)
@@ -90,6 +92,7 @@ def survey(root, destination):
     stats = []
     bay = panel(root, BAY, ("bay", "corridor", "north", "hangar", *AIRFIELD), ways, stats)
     silver = panel(root, SILVER, ("silver",), ways, stats)
+    approach.extend(root, ways, bay, silver, stats, observations)
     data = encode([bay, silver])
     counts = np.bincount(bay[..., 0].ravel(), minlength=64) + np.bincount(
         silver[..., 0].ravel(), minlength=64

@@ -20,6 +20,9 @@ priv fn district_sun_bit(x:i32,y:i32)->u8 {
 // before the projection so a roof never casts from its displaced screen y.
 priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun:[u8]) {
     for y in 0i32..b.h/2 {
+        if b.x==DISTRICT_X && b.h==DISTRICT_H && b.y+2*y>=MAP_H {break}
+        if b.x==VILLAGE_X && b.h==VILLAGE_H && b.y+2*y<MAP_H {continue}
+        let lodge_row=b.lodge && 2*b.y+4*y+3>=SILVER_Y && 2*b.y+4*y<SILVER_Y+SILVER_H
         for x in 0i32..b.w/2-1 {
             let start=(4*(4*y*2*b.w+4*x+2)).to_u64()
             let high=0u8
@@ -29,7 +32,7 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun
                 let line=start+8*j*b.w.to_u64()
                 for i in 0u64..4 {
                     let p=line+4*i
-                    if b.lodge {
+                    if lodge_row {
                         let t=district_lodge_tap(lodge,2*b.x+4*x+2+i.to_i32(),2*b.y+4*y+j.to_i32())
                         if t.kind!=.Empty {
                             high=std.num.max(high,t.rise.to_u8())
@@ -48,8 +51,7 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],lodge:[SilverSurface],mut sun
                     count+=1
                 }
             }
-            // Only the rechecked west apron and Village slab can retire a
-            // peak. A partially covered neighbour never loses its height.
+            // Only surveyed removals can retire a peak on open ground. A partially covered neighbour never loses its height.
             if high==0 && !(cleared && count==16) {continue}
             let at=district_sun_index(b.x+2*x+1,b.y+2*y)
             sun[at]=if count==16 {high} else {std.num.max(high,sun[at])}
@@ -70,11 +72,12 @@ priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening
         dark:[u32],valley:[u8]) {
     let front=2*b.h
     let x=b.x+u/2
+    let nearby=b.lodge && 2*b.x+u>=SILVER_X && 2*b.x+u<SILVER_X+SILVER_W
     for i in 0i32..2*b.h {
         let v=2*b.h-1-i
         let n=(4*(2*b.w*v+u)).to_u64()
         let kind=plan[n].to_i32()
-        let local=if b.lodge {district_lodge_tap(lodge,2*b.x+u,2*b.y+v)} else {SilverSurface{}}
+        let local=if nearby {district_lodge_tap(lodge,2*b.x+u,2*b.y+v)} else {SilverSurface{}}
         let on_site=local.kind!=.Empty
         if kind==0 && !on_site {front=std.num.min(v,front);continue}
         let h=plan[n+1].to_i32()
@@ -159,6 +162,7 @@ priv fn district_pixel(mut b:DistrictBlock,mut sun:[u8],x:i32,y:i32,taps:[Distri
     b.day[idx]=district_mean(red,green,blue,count)
     b.night[idx]=district_mean(nr,ng,nb,count)
     b.face[idx]=direction
+    if sun.len()==0 {return heights}
     let at=district_sun_index(x+b.x,y+b.y)+1
     let bit=district_sun_bit(x+b.x,y+b.y)
     if !ground {sun[at]&=255u8^bit}
@@ -167,14 +171,13 @@ priv fn district_pixel(mut b:DistrictBlock,mut sun:[u8],x:i32,y:i32,taps:[Distri
 }
 
 fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofReceivers,
-        dark:[u32],valley:[u8])->i32 {
+        mut heights:[u32],dark:[u32],valley:[u8])->i32 {
     let size=(b.w*b.h).to_u64()
     b.day=Vec.filled(size,0u32)
     b.night=Vec.filled(size,0u32)
     b.face=Vec.filled(size,0u8)
     let lodge=district_lodge_plan(b.lodge)
     district_casters(b,plan,lodge,mut sun)
-    let heights=Vec.filled(size,0xfefefefeu32)
     let len=(2*b.h).to_u64()
     let scratch=Vec.filled(2*len,DistrictTap{})
     let openings=Vec.with_capacity<DistrictOpening>(1280)
@@ -185,18 +188,23 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
             district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,lodge,b,2*x+i.to_i32(),sun,dark,valley)
         }
         for y in 0i32..b.h {
+            let world_y=y+b.y
+            if (world_y<MAP_H)!=(b.x==DISTRICT_X) {
+                let _=district_pixel(mut b,mut sun[..0],x,y,scratch)
+                continue
+            }
             let value=district_pixel(mut b,mut sun,x,y,scratch)
             let k=(y*b.w+x).to_u64()
-            heights[k]=value
+            if value==0xfefefefe {continue}
+            heights[((world_y-DISTRICT_Y)*DISTRICT_W+x+b.x-DISTRICT_X).to_u64()]=value
             if b.face[k]>16 {
                 let address=(y+b.y)*8192+x+b.x
                 roofs.glazing.push(address.to_u32()|((b.day[k]>>24)<<28))
             }
-            if value!=0xfefefefe {count+=1}
+            count+=1
         }
     }
     b.openings=move openings
-    replace_roof_window(mut roofs,mut heights,b.x,b.y,b.w,b.h)
     count
 }
 

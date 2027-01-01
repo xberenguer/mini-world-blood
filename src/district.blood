@@ -5,11 +5,16 @@ namespace projector
 // registered light, motion, bridge and waterline check.
 const DISTRICT_X:i32=1024
 const DISTRICT_Y:i32=112
-const DISTRICT_W:i32=2432
-const DISTRICT_H:i32=1328
-const DISTRICT_BAY_BYTES:u64=16*2432*1328
-const DISTRICT_BYTES:u64=64+DISTRICT_BAY_BYTES+16*704*528
-const DISTRICT_CRC:u32=0x68b65550
+const DISTRICT_W:i32=2800
+const DISTRICT_H:i32=1440
+const VILLAGE_X:i32=1632
+const VILLAGE_Y:i32=1520
+const VILLAGE_W:i32=1744
+const VILLAGE_H:i32=1008
+const DISTRICT_ROWS:i32=VILLAGE_Y+VILLAGE_H-DISTRICT_Y
+const DISTRICT_BAY_BYTES:u64=16*2800*1440
+const DISTRICT_BYTES:u64=64+DISTRICT_BAY_BYTES+16*1744*1008
+const DISTRICT_CRC:u32=0x5aec62bb
 
 struct DistrictBlock {
     x:i32=0,y:i32=0,w:i32=0,h:i32=0
@@ -25,7 +30,8 @@ priv fn district_pack_valid(raw:[u8])->bool {
     if raw.len()!=DISTRICT_BYTES {return false}
     let expected=[0x31544453u32,1798320081,0xa3a10ea4,DISTRICT_CRC,
         DISTRICT_X.to_u32(),DISTRICT_Y.to_u32(),DISTRICT_W.to_u32(),DISTRICT_H.to_u32(),
-        2384,2000,704,528,(DISTRICT_BYTES-64).to_u32(),0x2135795e,0xd8ab8858,0x74a4f5fb]
+        VILLAGE_X.to_u32(),VILLAGE_Y.to_u32(),VILLAGE_W.to_u32(),VILLAGE_H.to_u32(),
+        (DISTRICT_BYTES-64).to_u32(),0x2135795e,0xd8ab8858,0x74a4f5fb]
     for i in 0u64..16 {
         if std.bytes.load_u32_le(raw,4*i)!=expected[i] {return false}
     }
@@ -50,9 +56,16 @@ fn south_district_load(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
     let .Some(sun)=move map.solar.data else {map.solar.data=.None;return}
     let .Some(v)=map.valley else {map.solar.data=.Some(move sun);return}
     let bay=DistrictBlock{x:DISTRICT_X,y:DISTRICT_Y,w:DISTRICT_W,h:DISTRICT_H}
-    let silver=DistrictBlock{x:2384,y:2000,w:704,h:528,lodge:v.silverton is .Some(_)}
-    let a=district_project(mut bay,raw[64..64+DISTRICT_BAY_BYTES],mut sun,mut map.solar.roofs,map.dark,v.bytes)
-    let b=district_project(mut silver,raw[64+DISTRICT_BAY_BYTES..],mut sun,mut map.solar.roofs,[],v.bytes)
+    let silver=DistrictBlock{x:VILLAGE_X,y:VILLAGE_Y,w:VILLAGE_W,h:VILLAGE_H,lodge:v.silverton is .Some(_)}
+    // A shared receiver update avoids a second full traversal of the
+    // registered valley faces. The overlap supplies geometry on both
+    // sides of MAP_H, while each physical row publishes exactly once.
+    let receivers=Vec.filled((DISTRICT_W*DISTRICT_ROWS).to_u64(),0xfefefefeu32)
+    let a=district_project(mut bay,raw[64..64+DISTRICT_BAY_BYTES],mut sun,
+        mut map.solar.roofs,mut receivers,map.dark,v.bytes)
+    let b=district_project(mut silver,raw[64+DISTRICT_BAY_BYTES..],mut sun,
+        mut map.solar.roofs,mut receivers,map.dark,v.bytes)
+    replace_roof_window(mut map.solar.roofs,mut receivers,DISTRICT_X,DISTRICT_Y,DISTRICT_W,DISTRICT_ROWS)
     map.solar.data=.Some(move sun)
     map.bay_block=move bay
     map.silver_block=move silver
@@ -77,18 +90,28 @@ fn district_light(t:VegasTime)->[i32;33] {
 }
 
 @inline
-fn district_tone(base:u32,b:DistrictBlock,at:u64,grid:SolarGrid,k:SkyBands)->u32 {
-    let a=b.day[at]
-    if a==0 {return base}
+priv fn district_sunlit(a:u32,b:DistrictBlock,at:u64,grid:SolarGrid)->u32 {
     let day=a&0xffffff
     let face=b.face[at]
     if face!=0 && grid.strength!=0 {
         let gain=grid.district_light[face.to_u64()]*grid.strength/100
         day=tint(day,gain)
     }
-    let ink=sun_pixel(day,night_exposure(b.night[at]&0xffffff),k)
+    day
+}
+
+@inline
+priv fn district_cover(a:u32,ink:u32,base:u32)->u32 {
     let weight=a>>24
     if weight==4 {ink} else {twilight(ink,base,weight*64)}
+}
+
+@inline
+fn district_tone(base:u32,b:DistrictBlock,at:u64,grid:SolarGrid,k:SkyBands)->u32 {
+    let a=b.day[at]
+    if a==0 {return base}
+    let day=district_sunlit(a,b,at,grid)
+    district_cover(a,sun_pixel(day,night_exposure(b.night[at]&0xffffff),k),base)
 }
 
 fn district_row(mut line:[u32],x:i32,y:i32,b:DistrictBlock,grid:SolarGrid,k:SkyBands) {
@@ -96,11 +119,29 @@ fn district_row(mut line:[u32],x:i32,y:i32,b:DistrictBlock,grid:SolarGrid,k:SkyB
     let start=std.num.max(0,b.x-x)
     let end=std.num.min(line.len().to_i32(),b.x+b.w-x)
     let base=((y-b.y)*b.w+x+start-b.x).to_u64()
-    for j in 0u64..(end-start).to_u64() {
-        let at=base+j
-        if b.day[at]!=0 {
+    let count=(end-start).to_u64()
+    // Classify the whole clipped run once. Preserve the original quarter
+    // coverage even when only one exposure contributes to the sky.
+    if k.r==65536 && k.g==65536 && k.b==65536 {
+        for j in 0u64..count {
+            let at=base+j
+            let a=b.day[at]
+            if a==0 {continue}
             let dst=start.to_u64()+j
-            line[dst]=district_tone(line[dst],b,at,grid,k)
+            line[dst]=district_cover(a,district_sunlit(a,b,at,grid),line[dst])
+        }
+    } else if (k.r|k.g|k.b)==0 {
+        for j in 0u64..count {
+            let at=base+j
+            let a=b.night[at]
+            if a==0 {continue}
+            let dst=start.to_u64()+j
+            line[dst]=district_cover(a,night_exposure(a&0xffffff),line[dst])
+        }
+    } else {
+        for j in 0u64..count {
+            let dst=start.to_u64()+j
+            line[dst]=district_tone(line[dst],b,base+j,grid,k)
         }
     }
 }

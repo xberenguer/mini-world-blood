@@ -36,13 +36,27 @@ AIRFIELD = {
     "eastdeck": (126219, 667590, 3995790, 2050, 1140),
 }
 AREAS.update(AIRFIELD)
+# Airport perimeter and the Boulevard between the two districts.
+APPROACH = {
+    "davis": (126216, 669402, 3993420, 1140, 2070),
+    "russell": (126216, 669402, 3994590, 1140, 1810),
+    "spencer": (126216, 668760, 3992388, 1440, 1780),
+    "sunset": (126219, 667386, 3992388, 2370, 1780),
+    "robin": (126221, 667785, 3991830, 2125, 1095),
+    "welcome": (126219, 663594, 3993330, 2200, 2220),
+    "town": (126219, 663600, 3992388, 2220, 1660),
+    "outlet": (126221, 663606, 3991098, 2520, 2220),
+    "village": (126221, 664254, 3989490, 1550, 2750),
+    "martin": (126221, 663036, 3990648, 2100, 820),
+}
+AREAS.update(APPROACH)
 # The finer level 11 EPT subsets are only used for roof edges at these sites.
 DETAIL = {
     "tower": (126219, 663825, 3995190, 1050, 1150),
     "store": (126221, 663340, 3989640, 1100, 1080),
 }
-BAY = (1024, 112, 2432, 1328)
-SILVER = (2384, 2000, 704, 528)
+BAY = (1024, 112, 2800, 1440)
+SILVER = (1632, 1520, 1744, 1008)
 STAMP = 1798320081
 PBF = "9c3bddcb5d2fcbc0c648e59301325a34def8986118c1943c26db9afa77ee3c25"
 PINS = dict(
@@ -122,7 +136,8 @@ class Grid(Lattice):
         self.height = min(by + bh, int(y.max()) + 3) - self.top
         self.extent(self.left, self.top, self.width, self.height)
         x0, y0 = 2 * (self.left - bx), 2 * (self.top - by)
-        self.data = data[y0 : y0 + self.shape[0], x0 : x0 + self.shape[1]]
+        if data is not None:
+            self.data = data[y0 : y0 + self.shape[0], x0 : x0 + self.shape[1]]
         v, u = np.indices(self.shape, dtype=np.int32)
         self.x, self.y = self.left + u // 2, self.top + v // 2
         e, n = utm(self.left + u * 0.5 - 0.25, self.top + v * 0.5 - 0.25)

@@ -6,7 +6,7 @@ import numpy as np
 from scipy import ndimage as nd
 
 from . import podium
-from .grid import world
+from .grid import APPROACH, world
 
 # Material families shared with districtmaterials.blood. Separate the
 # two towers and the paired garage decks, which each have a distinct plan.
@@ -42,6 +42,29 @@ FAMILY = {
     172577652: FREIGHT,
     263951420: FREIGHT,
     370207420: OASIS,
+    # Three Town Square garages and the two outlet roofs.
+    206891069: 60,
+    182524936: 60,
+    206891065: 60,
+    38358961: 61,
+    38358962: 61,
+    172591730: SHED,
+    1126371341: CLUB,
+    965787571: HOTEL,
+    555026235: HOTEL,
+    410464969: HOTEL,
+    1036286386: HOTEL,
+    829268735: HOTEL,
+    829269423: HOTEL,
+    38620558: HOTEL,
+    38618733: HOTEL,
+    38618742: HOTEL,
+    1390842060: RETAIL,
+    1266697928: HOTEL,
+    1266697929: HOTEL,
+    1266697930: HOTEL,
+    1266697931: HOTEL,
+    1266697932: HOTEL,
     1226060322: 55,
     1226060323: 55,
     1226060324: 55,
@@ -98,6 +121,7 @@ FAMILY = {
 # Both recent work sites and separate registered surfaces. Never restore
 # an older building or impose geometry from a redevelopment drawing.
 EXCLUDE = {
+    1001239355,
     1266403165,
     691478555,
     1249542290,
@@ -135,6 +159,8 @@ RANGE = {
     TOWER: (99, 110),
     FREIGHT: (3, 26),
     OASIS: (4.4, 9),
+    60: (4.0, 25),
+    61: (4.0, 19),
     BAY: (129, 146),
     W: (145, 151),
     PODIUM: (10, 36),
@@ -173,9 +199,9 @@ def family(key, tags):
         return TERMINAL
     if kind == "storage_tank":
         return TANK
-    if tags.get("tourism") in ("hotel", "motel"):
+    if tags.get("tourism") in ("hotel", "motel") or kind in ("hotel", "motel"):
         return HOTEL
-    if kind in ("house", "detached", "apartments", "residential"):
+    if kind in ("house", "detached", "terrace", "semidetached_house", "apartments", "residential"):
         return RESIDENTIAL
     if kind in ("industrial", "warehouse") or 1266403153 <= key <= 1266403155:
         return SHED
@@ -186,7 +212,7 @@ def family(key, tags):
 
 def protected_zone(grid, key, p):
     e, n = p.centroid.x - 664000, p.centroid.y - 3995000
-    if grid.name == "las" or key == 370207420:
+    if grid.name == "las" or key == 370207420 or grid.name in APPROACH:
         return False
     if grid.name == "silver":
         # Exclude the changing development parcel and I-15 interchanges.
@@ -259,7 +285,7 @@ def materials(kind, heights, c, edge, e, n):
             m[:] = 11
         if kind == TOWER:
             m[:] = 0
-    elif kind in (GARAGE, SILVER_DECK):
+    elif kind in (GARAGE, SILVER_DECK, 60):
         m[:] = 9
     elif kind == PODIUM:
         podium.finish(m, e, n)
@@ -291,6 +317,8 @@ def materials(kind, heights, c, edge, e, n):
     if kind not in (STORE, PORCH, LODGE, GARAGE, SILVER_DECK, ARENA, TANK):
         m[(relief > 1.6) & (edge > 1.4) & (m == 0)] = 3
     m[(edge <= 1.04) & (m != 6) & (m != 8)] = 1
+    if kind == CONVENTION:
+        podium.finish_halls(m, e, n)
     return m
 
 
@@ -314,6 +342,13 @@ def buildings(grid, field, stats, reserved=()):
         if p.area < 43 or not grid.bounds.intersects(p):
             continue
         kind = family(key, tags)
+        if (
+            grid.name in ("spencer", "robin")
+            and kind == RETAIL
+            and not tags.get("name")
+            and p.area < 420
+        ):
+            kind = RESIDENTIAL
         if (
             grid.name == "las"
             and kind == RETAIL

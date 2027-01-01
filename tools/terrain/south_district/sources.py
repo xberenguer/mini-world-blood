@@ -27,7 +27,7 @@ from ..east_naip import url as naip_url
 from .grid import AREAS, DETAIL, PBF, PINS, SPACING, XY, verified, window
 
 BASE = "https://s3-us-west-2.amazonaws.com/usgs-lidar-public/NV_ClarkCo_2_B22/"
-LAS_DIGEST = "89c42e87e3759c37a9f0622ad3272ea57f302640b8efe48b6b8f3e2c014621c4"
+LAS_DIGEST = "dc0bc59cfb6aeac579abc8521f05c704972b25e96f36fd70f8751472434a3b70"
 TO_WEB = Transformer.from_crs(32611, 3857, always_xy=True).transform
 TO_GEO = Transformer.from_crs(3857, 4326, always_xy=True).transform
 ROOT = Path(__file__).resolve().parents[3]
@@ -136,15 +136,13 @@ def roads(pbf, output):
         ]
     )
     ways = {}
-    north = sh.box(663200, 3993280, 669600, 3997200)
-    south = sh.box(662880, 3989240, 664450, 3990830)
+    north = sh.box(663200, 3991580, 670280, 3997200)
+    south = sh.box(662880, 3989240, 665560, 3994920)
     for w in stream:
         if len(w.nodes) < 2:
             continue
         p = w.nodes[0]
-        if not p.location.valid() or not (
-            -115.21 < p.lon < -115.094 and (36.062 < p.lat < 36.125 or 36.025 < p.lat < 36.060)
-        ):
+        if not p.location.valid() or not (-115.21 < p.lon < -115.082 and 36.025 < p.lat < 36.125):
             continue
         a = np.column_stack(XY([q.lon for q in w.nodes], [q.lat for q in w.nodes]))
         geom = sh.LineString(a)
@@ -195,7 +193,7 @@ class Cloud:
 
     def verify(self):
         required = sorted(self.collect(AREAS, 10) | self.collect(DETAIL, 11))
-        if len(required) != 1800:
+        if len(required) != 2574:
             raise ValueError("Unexpected point-cloud coverage")
         (self.cache / "laz").mkdir(exist_ok=True)
         digest = sha256()
