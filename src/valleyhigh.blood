@@ -1,0 +1,344 @@
+namespace projector
+
+// Valley High School, OSM 130591898. Geometry © OpenStreetMap
+// contributors, Nevada 1798320081. Stadium-only outlines 134658209
+// and 134658204 enclose two open diamonds, 1064917315 and 1064917322.
+// New imports already ignore unbuilt stadium rings. This repairs only
+// the matched survey's two false roofs at height code 19.
+const VH_X:i32=1297
+const VH_Y:i32= -926
+const VH_W:i32=194
+const VH_H:i32=50
+const VH_SIZE:u64=194*50
+
+struct ValleyHigh {
+    old:Vec<u32>=Vec.filled(VH_SIZE,0u32)
+    cover:Vec<u8>=Vec.filled(VH_SIZE,0u8)
+    caster:Vec<u8>=Vec.filled(VH_SIZE/4,0u8)
+    ink:Vec<u8>=Vec.filled(4*VH_SIZE,0u8)
+}
+
+// Distinguish the grade footprint from the displaced roof and front
+// wall. Each old sample must agree with all four original cover bits.
+priv fn vh_columns(mut p:ValleyHigh,first:i32,columns:[u8]) {
+    for i in 0u64..columns.len()/4 {
+        let u=first+i.to_i32()
+        let rear=columns[4*i].to_i32()
+        let front=columns[4*i+1].to_i32()
+        let a=columns[4*i+2].to_i32()
+        let b=columns[4*i+3].to_i32()
+        for v in rear-19..front {
+            let cell=(v/2*VH_W+u/2).to_u64()
+            let k=(u%2+2*(v%2)).to_u32()
+            let h=if v<front-19 {19u32} else {255}
+            p.old[cell]|=h<<(8*k)
+            p.cover[cell]|=1u8<<k.to_u8()
+            if v<rear {continue}
+            p.caster[(v/4*(VH_W/2)+u/4).to_u64()]=1
+            p.ink[4*cell+k.to_u64()]=if v>=a && v<b {15u8} else {14}
+        }
+    }
+}
+
+priv fn vh_plan(mut p:ValleyHigh)->bool {
+    vh_columns(mut p,1,VH_WEST)
+    vh_columns(mut p,311,VH_EAST)
+    for tap in VH_KEEP {p.ink[tap.to_u64()]=0}
+    let next=0u64
+    let count=0i32
+    let material=0u8
+    for i in 0u64..VH_SIZE {
+        if p.cover[i]==0 {continue}
+        for k in 0u64..4 {
+            let j=4*i+k
+            if p.ink[j]!=0 {continue}
+            if count==0 {
+                if next>=VH_BACK.len() {return false}
+                let run=VH_BACK[next]
+                material=run>>4
+                count=(run&15).to_i32()+1
+                next+=1
+            }
+            p.ink[j]=material
+            count-=1
+        }
+    }
+    next==VH_BACK.len() && count==0
+}
+
+priv fn vh_sun(x:i32,y:i32)->u64 {
+    32+2*(((VH_Y-NORTH_TOP+y)/2)*SOLAR_W+(VH_X-NORTH_LEFT+x)/2).to_u64()
+}
+
+priv fn vh_bit(x:i32,y:i32)->u8 {1u8<<((x%2)+2*(y%2)).to_u8()}
+
+// Check the fully restored roof edition before editing either exposure.
+// RFS1 omits all-wall cells. The stored faces within a row need not be
+// sorted by column. Any disagreement leaves both fields untouched.
+@overflow(wrap)
+priv fn vh_matches(map:South,p:ValleyHigh)->bool {
+    let .Some(n)=map.north else {return false}
+    let .Some(mask)=n.cover else {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    if n.survey_time!=map.survey_time || mask.len()!=NORTH_BAND ||
+            map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {return false}
+    let stamp=14695981039346656037u64
+    let faces=0i32
+    for y in 0i32..VH_H {
+        let row=(VH_Y-NORTH_TOP+y).to_u64()
+        for j in map.solar.roofs.rows[row].to_u64()..map.solar.roofs.rows[row+1].to_u64() {
+            let f=map.solar.roofs.faces[j]
+            let x=(f&0xffffffff).to_i32()+NORTH_LEFT-VH_X
+            if x<0 || x>=VH_W {continue}
+            let want=p.old[(y*VH_W+x).to_u64()]
+            if want==0 {continue}
+            if want==0xffffffff || want!=(f>>32).to_u32() {return false}
+            faces+=1
+        }
+        for x in 0i32..VH_W {
+            let i=(y*VH_W+x).to_u64()
+            let at=vh_sun(x,y)
+            if x%2==0 && y%2==0 && p.caster[(y/2*(VH_W/2)+x/2).to_u64()]!=0 &&
+                    sun[at]!=19 {return false}
+            if p.cover[i]==0 {continue}
+            let dst=row*NORTH_COLS.to_u64()+(VH_X-NORTH_LEFT+x).to_u64()
+            if mask[dst]!=p.cover[i] || (sun[at+1]&vh_bit(x,y))!=0 {return false}
+            let packed=n.light[dst]|(mask[dst].to_u32()<<24)
+            stamp=(stamp^packed.to_u64())*1099511628211
+            stamp=(stamp^n.dark[dst].to_u64())*1099511628211
+        }
+    }
+    faces==1769 && stamp==0x28920edea1ec7751
+}
+
+// Fourteen uncovered material groups retain the adjacent pitch, street,
+// paint, parking, verge and tree fragments. The two playing-surface
+// colours are estimates in the UNLV palette. No fixed cast or emitters.
+const VH_DAY:[u32;16]=[
+    0xc9aa93,0xcbab96,0x5f4f4e,0x5b4b4a,0x477f3b,0xe0ccbb,0xc5b0a5,0xa29189,
+    0xd2b599,0xdbb577,0xbd9e85,0x3a5a0c,0x385b0c,0x216320,0x55714a,0xa47658]
+const VH_NIGHT:[u32;16]=[
+    0x292739,0x433a41,0x1c1b2a,0x2d272f,0x091a21,0x4b4247,0x38333e,0x262535,
+    0x463d42,0x473d40,0x36313e,0x1b2627,0x38372d,0x1c313c,0x09161c,0x201e2c]
+
+// Slices start on the same even tile corner. Explicit strides also
+// let the tests exercise the complete pass on a small local crop.
+priv fn vh_paint(mut light:[u32],mut dark:[u32],mut cover:[u8],mut sun:[u8],
+        width:i32,tiles:i32,p:ValleyHigh) {
+    for y in 0i32..VH_H {
+        for x in 0i32..VH_W {
+            let i=(y*VH_W+x).to_u64()
+            let at=2*((y/2)*tiles+x/2).to_u64()
+            // All sixteen ground taps of each of these 449 tiles were
+            // checked for surviving structures, including boundary tiles.
+            if x%2==0 && y%2==0 && p.caster[(y/2*(VH_W/2)+x/2).to_u64()]!=0 {sun[at]=0}
+            if p.cover[i]==0 {continue}
+            let dst=(y*width+x).to_u64()
+            let day=[0u32;4]
+            let night=[0u32;4]
+            for k in 0u64..4 {
+                let m=p.ink[4*i+k].to_u64()
+                let u=2*x+k.to_i32()%2
+                let v=2*y+k.to_i32()/2
+                let variation=grain(u/3,v/3)%9-4
+                day[k]=tint(VH_DAY[m],variation)
+                night[k]=tint(VH_NIGHT[m],variation/3)
+            }
+            // Include the unaffected ground quarters at the silhouette.
+            // The previous RGB already averaged them with the false roof.
+            light[dst]=avg(avg(day[0],day[2]),avg(day[1],day[3]))
+            dark[dst]=avg(avg(night[0],night[2]),avg(night[1],night[3]))
+            cover[dst]=0
+            sun[at+1]|=vh_bit(x,y)
+        }
+    }
+}
+
+fn valley_high_install(mut map:South)->bool {
+    if !strip_matched(map) || map.solar.bands<2 {return false}
+    let plan=ValleyHigh{}
+    if !vh_plan(mut plan) || !vh_matches(map,plan) {return false}
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    let .Some(n)=move map.north else {
+        map.north=.None
+        map.solar.data=.Some(move sun)
+        return false
+    }
+    let old=move n.cover
+    n.cover=.None
+    let installed=false
+    if move old is .Some(mask) {
+        let cover=move mask
+        let start=((VH_Y-NORTH_TOP)*NORTH_COLS+VH_X-NORTH_LEFT).to_u64()
+        let base=vh_sun(0,0)
+        vh_paint(mut n.light[start..],mut n.dark[start..],mut cover[start..],
+            mut sun[base..],NORTH_COLS,SOLAR_W,plan)
+        n.cover=.Some(move cover)
+        // All changed cells previously failed growing_open. There is no
+        // seasonal lawn record to remove under a former covered sample.
+        for f in mut plan.old {f=if f==0 {0xfefefefeu32} else {0}}
+        replace_roof_window(mut map.solar.roofs,mut plan.old,VH_X,VH_Y,VH_W,VH_H)
+        map.solar.shade=.None
+        map.solar.epoch= -1
+        installed=true
+    }
+    map.north=.Some(move n)
+    map.solar.data=.Some(move sun)
+    installed
+}
+
+test "Valley High only removes the two measured open diamonds and their displaced covers" {
+    let p=ValleyHigh{}
+    assert vh_plan(mut p)
+    assert (VH_X-NORTH_LEFT)%2==0 && (VH_Y-NORTH_TOP)%2==0
+    let changed=0i32
+    let faces=0i32
+    let tiles=0i32
+    let turf=0i32
+    let infield=0i32
+    for i in 0u64..VH_SIZE {
+        if p.cover[i]!=0 {changed+=1}
+        if p.old[i]!=0 && p.old[i]!=0xffffffff {faces+=1}
+    }
+    for h in p.caster {if h!=0 {tiles+=1}}
+    for m in p.ink {
+        if m==14 {turf+=1}
+        if m==15 {infield+=1}
+    }
+    assert changed==2512 && faces==1769 && tiles==449
+    assert turf==5352 && infield==962
+    // West mixed street edge, the neighbouring pitch and an east wall.
+    assert p.cover[413]==12 && p.old[413]==0x13130000
+    assert p.ink[4*413]==6 && p.ink[4*413+1]==3 && p.ink[4*1778]==4
+    assert p.old[7933]==0xffffffff && p.ink[4*7933]==15
+    assert p.old[7419]==0 && p.old[7619]==0 && p.old[5147]==0
+    let empty=no_extension()
+    assert !valley_high_install(mut empty)
+}
+
+test "Valley High ground opens on both exposures without erasing unrelated casters or buildings" {
+    let p=ValleyHigh{}
+    assert vh_plan(mut p)
+    let day=Vec.filled(VH_SIZE,0x999999u32)
+    let night=Vec.filled(VH_SIZE,0x554433u32)
+    let cover=Vec.filled(VH_SIZE,15u8)
+    let sun=Vec.filled(VH_SIZE/2,0u8)
+    for i in 0u64..VH_SIZE/4 {
+        sun[2*i]=if p.caster[i]!=0 {19u8} else {4}
+        sun[2*i+1]=0x80
+    }
+    vh_paint(mut day,mut night,mut cover,mut sun,VH_W,VH_W/2,p)
+    for i in 0u64..VH_SIZE/4 {
+        assert sun[2*i]==(if p.caster[i]!=0 {0u8} else {4})
+        assert (sun[2*i+1]&0x80)!=0
+    }
+    for y in 0i32..VH_H {
+        for x in 0i32..VH_W {
+            let i=(y*VH_W+x).to_u64()
+            let at=2*(y/2*(VH_W/2)+x/2).to_u64()
+            let open=(sun[at+1]&vh_bit(x,y))!=0
+            if p.cover[i]==0 {
+                assert !open && cover[i]==15 && day[i]==0x999999 && night[i]==0x554433
+            } else {
+                assert open && cover[i]==0 && day[i]!=0x999999 && night[i]!=0x554433
+            }
+        }
+    }
+    assert day[5649]==0x547049 && night[5649]==0x09161c
+    assert day[413]==0x74635f && night[413]==0x2f2932
+    assert ((day[5649]>>8)&255)>(day[5649]>>16)
+    assert ((day[7157]>>8)&255)<(day[7157]>>16)
+}
+
+// Existing north survey. Each half-column stores the venue interval and
+// its nested pitch interval. Endpoints are exclusive relative to 2*VH_Y.
+// Empty pitch columns have zero for both pitch endpoints.
+const VH_WEST:[u8;408]=[
+    59,60,0,0,58,62,0,0,56,64,0,0,54,65,0,0,52,67,0,0,
+    50,69,0,0,48,71,0,0,46,73,0,0,44,74,0,0,42,76,0,0,
+    40,78,0,0,38,80,0,0,37,81,0,0,37,82,0,0,36,83,0,0,
+    36,84,0,0,35,84,0,0,34,85,0,0,34,86,0,0,33,86,0,0,
+    33,87,0,0,32,87,0,0,31,88,0,0,31,89,0,0,30,89,0,0,
+    30,90,0,0,29,91,0,0,28,91,0,0,28,92,0,0,27,92,0,0,
+    27,93,0,0,26,94,0,0,25,94,0,0,25,95,0,0,24,96,0,0,
+    24,96,0,0,23,97,0,0,22,97,0,0,22,98,0,0,21,99,0,0,
+    21,99,0,0,20,99,0,0,20,98,0,0,20,97,0,0,21,97,0,0,
+    21,96,0,0,22,96,0,0,22,95,0,0,23,94,0,0,24,94,0,0,
+    24,93,0,0,25,93,0,0,26,92,0,0,26,91,0,0,27,91,56,60,
+    27,90,54,66,28,89,53,67,29,89,52,68,29,88,51,69,30,88,50,69,
+    30,87,49,70,31,86,48,71,32,86,48,71,32,85,48,72,33,84,47,72,
+    34,84,47,73,34,83,46,73,35,83,46,74,35,82,45,74,36,81,45,75,
+    37,81,45,74,37,80,46,74,38,79,47,73,39,79,47,72,39,78,48,71,
+    40,78,49,71,40,77,49,70,41,76,50,69,42,76,51,68,42,75,52,68,
+    43,75,52,67,43,74,53,66,44,73,54,65,45,73,55,64,45,72,55,64,
+    46,71,56,63,47,71,57,62,47,70,58,61,48,70,58,61,48,69,59,60,
+    49,68,0,0,50,68,0,0,50,67,0,0,51,66,0,0,52,66,0,0,
+    52,65,0,0,53,65,0,0,53,64,0,0,54,63,0,0,55,63,0,0,
+    55,62,0,0,56,61,0,0]
+const VH_EAST:[u8;296]=[
+    67,69,0,0,67,70,0,0,66,71,0,0,65,71,0,0,65,72,0,0,
+    64,73,0,0,64,74,0,0,63,74,0,0,63,75,0,0,62,76,0,0,
+    62,77,0,0,62,78,0,0,61,78,0,0,61,79,0,0,60,80,0,0,
+    60,81,0,0,59,81,0,0,59,82,0,0,59,83,0,0,59,84,0,0,
+    58,84,78,79,58,85,78,80,58,86,77,80,58,87,76,81,57,87,76,82,
+    57,88,75,82,57,89,75,83,57,90,74,84,57,90,74,85,56,91,74,85,
+    56,92,73,86,56,93,73,87,56,94,73,87,56,94,73,88,56,95,72,89,
+    56,95,72,90,56,95,72,90,56,95,72,89,56,94,72,88,56,94,72,88,
+    56,93,72,87,56,92,73,86,56,92,73,86,57,91,74,85,57,90,74,84,
+    57,90,74,84,57,89,75,83,57,88,76,82,58,88,76,82,58,87,77,81,
+    58,86,78,80,58,86,79,80,59,85,0,0,59,84,0,0,59,84,0,0,
+    59,83,0,0,60,82,0,0,60,82,0,0,60,81,0,0,61,80,0,0,
+    61,80,0,0,62,79,0,0,62,78,0,0,63,78,0,0,63,77,0,0,
+    64,76,0,0,65,76,0,0,65,75,0,0,66,74,0,0,67,74,0,0,
+    67,73,0,0,68,72,0,0,69,72,0,0,70,71,0,0]
+
+// Ten existing vegetation quarters inside the west perimeter.
+const VH_KEEP:[u32;10]=[
+    11689,11692,13995,13998,14768,14769,14770,14771,14772,15541]
+
+// Ground exposed behind the false structures and at mixed edges. Runs
+// advance through unfilled quarters, in row, cell, then quarter order.
+// High nibble = material. Low nibble = run length minus one.
+const VH_BACK:[u8;831]=[
+    144,53,96,0,145,47,98,33,1,146,47,34,96,32,52,97,50,16,145,48,
+    36,97,32,96,46,51,96,51,81,192,80,194,17,177,17,146,54,40,97,32,
+    96,42,50,82,17,199,179,17,176,19,144,16,145,62,32,48,32,96,38,97,
+    37,81,0,80,23,192,16,196,180,0,17,1,69,1,146,37,98,33,50,32,
+    59,97,49,34,82,5,28,176,20,64,0,79,66,17,176,144,16,145,47,97,
+    34,60,81,16,80,18,15,20,0,79,77,16,192,16,194,146,50,47,96,37,
+    97,53,82,17,195,17,176,19,11,79,79,76,18,144,16,145,52,32,97,48,
+    96,47,96,33,96,34,48,81,16,80,19,192,16,196,176,16,176,16,1,17,
+    8,64,1,65,0,79,79,76,1,146,39,96,38,97,47,82,1,28,176,17,
+    176,16,11,65,1,79,79,79,47,48,96,32,54,96,52,32,81,16,80,14,
+    18,9,64,1,65,0,79,79,79,64,34,98,45,51,97,52,82,21,15,6,
+    65,1,79,79,79,96,37,97,42,52,81,16,80,18,195,17,176,16,14,64,
+    1,65,0,79,79,79,64,36,96,33,96,36,97,38,82,22,192,16,196,176,
+    16,176,9,65,1,79,79,79,67,40,96,33,96,35,81,0,80,2,27,177,
+    7,64,1,65,0,79,79,79,64,35,48,32,56,82,15,8,65,1,79,79,
+    79,67,49,96,53,81,208,80,210,17,209,13,64,1,65,0,79,79,79,64,
+    97,33,50,82,17,209,192,210,176,212,0,208,7,65,1,79,79,79,67,36,
+    112,32,2,112,0,160,128,16,160,128,160,129,17,128,20,32,81,0,80,23,
+    176,16,181,208,176,209,6,64,1,65,0,79,79,76,121,0,43,1,112,5,
+    20,160,17,129,160,128,160,16,128,160,20,80,17,33,81,35,96,32,97,81,
+    9,24,176,16,6,65,1,79,79,71,33,0,37,0,33,113,1,112,43,2,
+    112,14,23,160,128,16,160,128,16,129,17,160,16,3,80,32,0,80,33,80,
+    32,96,42,15,8,64,1,65,0,79,79,64,160,115,160,114,0,160,112,33,
+    112,0,46,1,112,15,11,16,0,17,0,17,128,0,16,129,160,128,1,128,
+    160,3,16,80,17,49,80,59,35,96,1,16,15,4,65,1,79,75,113,0,
+    112,160,125,0,160,43,2,112,15,15,11,160,1,129,0,160,128,0,129,17,
+    160,20,80,48,16,80,54,96,33,96,32,97,33,96,33,96,176,16,176,15,
+    1,64,1,65,0,79,68,33,112,0,39,0,112,32,0,117,0,43,1,112,
+    15,15,15,9,160,128,17,128,161,128,17,128,160,19,81,17,49,80,48,32,
+    96,36,80,32,96,32,96,35,15,2,65,1,79,114,161,114,0,32,113,33,
+    0,47,33,2,112,15,15,15,15,0,16,0,16,160,17,129,16,128,160,16,
+    129,20,80,17,80,32,0,80,32,80,37,96,32,96,32,48,96,48,96,48,
+    144,49,15,64,1,65,0,72,160,123,1,43,1,112,15,15,15,15,9,23,
+    160,128,16,160,128,160,129,17,128,16,3,81,1,80,32,80,32,96,34,52,
+    144,49,144,48,145,13,65,1,67,118,0,112,0,42,2,112,15,15,15,15,
+    15,4,18,0,16,0,16,160,16,0,129,160,128,160,0,128,160,4,32,0,
+    80,63,10,64,1,113,33,0,41,1,112,15,15,15,15,15,15,9,160,128,
+    0,160,128,16,128,17,80,17,61,96,48,7,40,2,112,15,15,15,15,12,
+    16,128,21,80,48,17,49,80,53,96,49,4,34,1,112,15,15,15,1,26,
+    193,80,193,48,96,80,50,97,2,112,15,15,25,192,17,193,16,192,176,48,
+    176,16,32,50,15,7,31,17,81,15,2,16,1,16,15,5,16,1,16,8,
+    18,15,15,15,15,4,18,15,15,15,10]

@@ -173,6 +173,10 @@ fn inner_install(day:[u32],mut map:South) {
         for s in inner_sites() {
             if lot_stamp(day,s.box)!=s.art || strip_windows(homes,s.box) ||
                 inner_field(s.box,raw,old)!=s.field {continue}
+            // A taller measured caster can reveal a pre-existing painted
+            // road shadow. Recover its day material but retain the real
+            // night exposure, without an inferred ambient floor.
+            if s.prior!=50 {inner_roads(mut map.solar.inner,day,raw,s.box)}
             inner_pass(s,old,mut next,mut raw,false)
             inner_pass(s,old,mut next,mut raw,true)
             inner_caps(mut map.solar.inner,s,day,raw,old,next)
@@ -192,22 +196,43 @@ fn inner_install(day:[u32],mut map:South) {
 // clock and light curve. Existing fixed-shadow recoveries retain ownership.
 fn inner_lifts(mut lifts:Vec<StripLift>,mask:[u8],caps:[u32]) {
     if caps.len()==0 || mask.len()!=1479*832 {return}
-    let used=Vec.filled(INNER_N,0u8)
+    // Include the short approach strips west of the three raised roofs.
+    let used=Vec.filled(390*330,0u8)
+    for cap in caps {
+        let p=(cap&0xffffff).to_i32()
+        let x=p%1280-766
+        let y=p/1280-INNER_Y
+        if x<0 || x>=390 || y<0 || y>=330 {continue}
+        used[(390*y+x).to_u64()]=(cap>>24).to_u8()
+    }
     for k in 0u64..lifts.len() {
         let p=lifts[k]
-        if p.x>=INNER_X && p.x<INNER_X+INNER_W && p.y>=INNER_Y && p.y<INNER_Y+INNER_H {
-            used[inner_index(p.x,p.y)]=1
+        let x=p.x-766
+        let y=p.y-INNER_Y
+        if x<0 || x>=390 || y<0 || y>=330 {continue}
+        let i=(390*y+x).to_u64()
+        let h=used[i].to_i32()
+        if h==255 {
+            if p.rise==0 && p.delta!=0 {lifts[k].ambient=0}
+        } else if h>0 && p.rise>0 && p.delta==0 &&
+                mask[(1479*p.y+p.x-MAP_LEFT).to_u64()]==0 {
+            // A clear cap can also match the former low roof behind it.
+            // Keep that one owner and update only its ray elevation.
+            lifts[k].rise=h
+            lifts[k].epoch= -1
         }
+        used[i]=0
     }
     for cap in caps {
         let p=(cap&0xffffff).to_i32()
         let x=p%1280
         let y=p/1280
         if x<INNER_X || x>=INNER_X+INNER_W || y<INNER_Y || y>=INNER_Y+INNER_H {continue}
-        let i=inner_index(x,y)
-        if used[i]!=0 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
-        used[i]=1
-        lifts.push(StripLift{x:x,y:y,rise:(cap>>24).to_i32(),delta:0})
+        let i=(390*(y-INNER_Y)+x-766).to_u64()
+        let h=used[i].to_i32()
+        if h<=0 || h>=225 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
+        used[i]=0
+        lifts.push(StripLift{x:x,y:y,rise:h,delta:0})
     }
 }
 
@@ -297,4 +322,11 @@ test "Central roof keeps one solar owner, no added pigment or lamp floor" {
     assert lifts.len()==2 && lifts[0].delta==7
     let cap=lifts[1]
     assert cap.x==973 && cap.y==439 && cap.rise==10 && cap.delta==0 && cap.ambient==0
+    lifts.push(StripLift{x:789,y:299,rise:7,delta:0,epoch:44})
+    lifts.push(StripLift{x:775,y:314,rise:0,delta:0x101010,ambient:0x19191a})
+    let roof=0x1c000000u32+299u32*1280+789
+    let road=0xff000000u32+314u32*1280+775
+    inner_lifts(mut lifts,mask,[roof,road])
+    assert lifts.len()==4 && lifts[2].rise==28 && lifts[2].epoch== -1
+    assert lifts[3].ambient==0 && lifts[3].delta==0x101010
 }
