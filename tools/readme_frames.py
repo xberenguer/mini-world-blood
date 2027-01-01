@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 FULL = (0, 1, 512, 236)
+ART = 5 * len(" City 1 by Marcelo Eduardo Oliveira (c) Google ")
 CREDIT = 5 * len(" (c) OpenStreetMap contributors ")
 
 
@@ -43,8 +44,9 @@ def match(full, crop, rect):
     source = rgb(full, 2560, 1652)
     poster = rgb(crop, w, h)
     for j in range(h):
-        # Each capture receives its own single line of map attribution.
-        size = 3 * (w - (CREDIT if j >= h-7 else 0))
+        # Only exempt the two right-aligned credits stamped on each export.
+        attribution = CREDIT if j >= h-7 else ART if j >= h-14 else 0
+        size = 3 * (w - attribution)
         i = 3 * ((y+j)*2560+x)
         k = 3 * j*w
         require(source[i:i+size] == poster[k:k+size],
@@ -58,22 +60,31 @@ def main():
     parser.feed(text)
     parser.close()
     rows = {}
-    for group in ("readme", "la", "drive", "bcn", "weather"):
+    for group in ("readme", "atlas"):
         for line in (ROOT / "tools" / (group + "-shots.txt")).read_text().splitlines():
             fields = line.split()
-            if fields and fields[0].startswith(("readme-", "la-", "drive-", "bcn-", "weather-")):
+            if fields and fields[0].startswith(("readme-", "atlas-la-")):
+                require(fields[0] not in rows, f"Duplicate capture {fields[0]}")
                 rows[fields[0]] = tuple(map(int, fields[1:]))
-    screens = crops = 0
+    vegas = la = crops = 0
+    shown = set()
     previous = None
     for src in parser.sources:
         key = Path(src).stem
         require(src in (f"docs/gallery/{key}.webp", f"docs/gallery/{key}.gif")
                 and key in rows, f"Unregistered README visual {src}")
+        require(key not in shown, f"Duplicate screen {key}")
+        shown.add(key)
         ms, x, y, col, row, w, h, n, step, fps, poster, *zoom = rows[key]
         box = col, row, w, h
         if box == FULL:
             require(n == 1 and poster == 0 and src.endswith(".webp"), key)
-            screens += 1
+            if key.startswith("atlas-la-"):
+                require(len(zoom) == 1 and zoom[0] >= 3007, f"Outside desktop zoom {key}")
+                la += 1
+            else:
+                require(not zoom, f"Non-native city camera {key}")
+                vegas += 1
             previous = key
             continue
         require(previous and previous.startswith("readme-") and key == previous+"-motion"
@@ -82,8 +93,11 @@ def main():
         match(previous, key, box)
         previous = None
         crops += 1
-    require(screens > 0, "Missing full README screens")
-    print(f"README verified · {screens} full screens · {crops} matching motion crops")
+    require((vegas, la) == (90, 10), f"Expected 90 Vegas and 10 LA screens, got {vegas} and {la}")
+    first = [Path(src).stem for src in parser.sources[:2]]
+    require(first == ["readme-central", "readme-bay"], "Home and Mandalay should lead")
+    require(rows["readme-central"][1:3] == (0, 0), "Expected Command-F3 home")
+    print(f"README verified · {vegas} Las Vegas · {la} Los Angeles · {crops} matching motion crops")
 
 
 if __name__ == "__main__":

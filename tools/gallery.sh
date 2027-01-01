@@ -693,7 +693,7 @@ elif (( atlas_only )); then
     elif [[ -n $ten_sections ]]; then
         grep '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
     else
-        grep -v '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
+        grep -Ev '^atlas-(terrain|la)-' "$root/tools/atlas-shots.txt" > shots
     fi
 elif (( gauge )); then
     cp "$root/tools/vegas-gauge-shots.txt" shots
