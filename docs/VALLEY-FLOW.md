@@ -9,7 +9,8 @@ This is a busy traffic scenario. Never add its counts to a measured traffic feed
 ## Coverage and checks
 
 The private VLF1 edition reaches parts of 127,101 ways on 171,095 directional lane paths.
-The original 127,035 ways retain the same path records, points and slots.
+The service additions preserve the original 127,035 ways. The subsequent
+Main Street correction changes two lane schedules and their closure flags.
 The additional 66 are partial service roads. Their 98 sections support 174
 directions, joined into 120 lane paths. Keep the original whole-way exclusions.
 A way can span several blocks. A route on a way does not imply that every lane is
@@ -52,6 +53,37 @@ capture. The wide pass already projects those vehicles. Compare (0, 0),
 Repeat with only the optional traffic packet removed. The effect should persist
 at Home and its margins. A one-step zoom must never double it.
 
+## Main Street on New Year’s Eve
+
+Match the [downtown routing](NORTHROADS.md) and the
+[city notice](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/43379b1).
+On December 31, 2026 the east lane at Fremont is restricted from 5 PM until
+4 AM Pacific. The simulation diverts that northbound lane from Carson to Ogden.
+Keep the other northbound lane available outside the brief Plaza hold.
+The hold from 11:57 PM to 12:01:04 AM is a simulation estimate.
+The dedicated downtown layer handles visible waiting. This supplemental
+layer excludes passages that would overlap a closure.
+
+Compare pan (−1720, −3200) at fields 128 and 224 at UTC ms 1798776039000,
+then check 1798790400000, 1798790550000 and 1798804990000. The local
+through lane should be eligible, held, eligible and eligible respectively.
+The east lane should be eligible only in the last view.
+
+## Weekly schedule check
+
+Run `./projector --valley-flow-check` alongside the private traffic packet.
+The check uses the release sampler and its attendance, ticket and fade rules.
+For each of the 214,044 passages it seeks one positive-weight first-slot pose
+in each of four three-hour windows per day starting at 2 AM, 8 AM, 2 PM and
+8 PM Pacific on January 4–10, 2027. It compares every slot's exit with
+the next entry on its lane. The schedule includes one excursion beyond
+the northern survey edge. An interior gap or missing appointment fails.
+
+A successful run verifies 5,993,232 passage windows. It does not test
+an unmodeled street, observe real drivers or establish that every pose
+survives occlusion and the glyph filter. Repeat the controlled camera
+comparisons separately, including ordinary weekdays and weekends.
+
 ## Reproduction
 
 Use a read-only, verified census and a fresh private output directory.
@@ -62,8 +94,8 @@ python3 -m tools.neighborhood.valley_flow --public-fragments "$CENSUS" "$OUT" --
 python3 -m unittest tools.neighborhood.test_valley_flow tools.neighborhood.test_public_approach
 ```
 
-The packet is 45,903,572 bytes with CRC32C 86af7c75 and SHA-256
-`a581163294b4e537b24ff9033e04ce1fa2bdf624b17657b121a48afaec5901f8`.
+The packet is 45,908,608 bytes with CRC32C 9c5231ab and SHA-256
+`ffe62eccc8fc619d46d635f2805c8d318a47ce81301da8e1f1bcb35f6151cacf`.
 Keep the packet, census, logs, way ledger, screenshots and any local map inputs outside Git.
 Run the guarded Blood tests, then the ASCII, traffic and pan checks on the prepared desktop.
 Confirm the loader accepts the packet. Verify the previous installation also works without it.

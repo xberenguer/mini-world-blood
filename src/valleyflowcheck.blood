@@ -1,0 +1,117 @@
+namespace projector
+
+// Offline only. Exercise the installed sampler on every passage. A pose
+// is a schedule witness before occlusion, not an observed vehicle count.
+priv fn flow_join_state(x:i32,y:i32,u:i32,v:i32)->i32 {
+    if x==u && y==v {return 0}
+    if (x<64*VALLEY_TILE_LEFT && u<64*VALLEY_TILE_LEFT) ||
+            (x>=64*VALLEY_TILE_RIGHT && u>=64*VALLEY_TILE_RIGHT) ||
+            (y<64*VALLEY_TILE_TOP && v<64*VALLEY_TILE_TOP) ||
+            (y>=64*VALLEY_TILE_BOTTOM && v>=64*VALLEY_TILE_BOTTOM) {return 1}
+    -1
+}
+
+priv fn flow_time_join(data:[u8],ix:FlowRoads,a:u64,b:u64,gap:bool)->bool {
+    if data[a+22]!=data[b+22] || data[a+23]!=data[b+23] {return false}
+    let first=ix.slots+12*flow_word(data,a+24)
+    let second=ix.slots+12*flow_word(data,b+24)
+    for i in 0u64..data[a+22].to_u64() {
+        let arrival=rim_word(data,a+32).to_i64()+flow_word(data,first+12*i).to_i64()+
+                    flow_word(data,first+12*i+4).to_i64()
+        let departure=rim_word(data,b+32).to_i64()+flow_word(data,second+12*i).to_i64()
+        if arrival>departure || (!gap && arrival!=departure) {return false}
+    }
+    true
+}
+
+// Test the first slot of successive two-minute cycles until the sampler
+// emits a positive-weight pose. Do not require continuous occupancy.
+priv fn flow_witness(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,
+        box:MapBox,start:i64)->bool {
+    let lane=flow_word(data,at+28).to_i64()
+    let slots=ix.slots+12*flow_word(data,at+24)
+    let count=data[at+22].to_i64()
+    let base=rim_word(data,at+32).to_i64()
+    let total=flow_word(data,slots+4).to_i64()
+    let back=flow_word(data,slots+8).to_i64()
+    let end=ix.points+12*(flow_word(data,at+16)+std.bytes.load_u16_le(data,at+20).to_u64()-1)
+    let span=home_mark_time(data,end)
+    let age=std.num.max(1i64,(span-back)/2)
+    if age>=total {return false}
+    let origin=(start-base+FLOW_PERIOD-1)/FLOW_PERIOD
+    for k in 0i64..90 {
+        let cycle=origin+k
+        let now=cycle*FLOW_PERIOD+base+age
+        let t=FlowTime{phase:now,selected:now,offset: -28800000}
+        let token=cycle*count
+        if auto_seed(token,lane.to_i32())%1000>=flow_attendance(t,cycle,data[at+23].to_i32()) {continue}
+        cars.truncate(0)
+        flow_lane(mut cars,data,ix,at,box,t,256)
+        let id=flow_ticket(lane,token)
+        for v in cars {
+            if v.car.ticket==id && v.pose.fade>0 {return true}
+        }
+        return false
+    }
+    false
+}
+
+fn flow_check()->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    let data=flow_read()
+    if data.len()!=FLOW_BYTES {
+        std.sys.Stdio.eprintln("Valley schedule check needs a matching valley-flow.bin")
+        return 81
+    }
+    let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
+        points:flow_word(data,28),slots:flow_word(data,32)}
+    let count=flow_word(data,56)
+    let cars=Vec.with_capacity<HomeVehicle>(64)
+    let joins=0u64
+    let gaps=0u64
+    let missing=0u64
+    let witnesses=0u64
+    let lanes=0u64
+    let incident=0u64
+    for j in 0u64..count {
+        let at=ix.runs+40*j
+        let lane=flow_word(data,at+28)
+        let p=ix.points+12*flow_word(data,at+16)
+        let box=MapBox{left:rim_word(data,at)-1,top:rim_word(data,at+4)-1,
+            right:rim_word(data,at+8)+1,bottom:rim_word(data,at+12)+1}
+        if j>0 && flow_word(data,at-12)==lane {
+            let state=flow_join_state(rim_word(data,p-12),rim_word(data,p-8),
+                rim_word(data,p),rim_word(data,p+4))
+            if state<0 || !flow_time_join(data,ix,at-40,at,state==1) {
+                if incident<8 {std.sys.Stdio.eprintln("Broken passage ${j} on lane ${lane}")}
+                incident+=1
+            }
+            if state==1 {gaps+=1} else {joins+=1}
+        } else {
+            lanes+=1
+            if lane!=lanes {return 82}
+        }
+        for window in 0i64..28 {
+            // 02, 08, 14 and 20 PST, Monday 4 through Sunday 10 January
+            // 2027. No temporary closure or time change in this week.
+            let start=1799049600000i64+7200000+window*21600000
+            if flow_witness(mut cars,data,ix,at,box,start) {witnesses+=1}
+            else {
+                if missing<8 {std.sys.Stdio.eprintln("Missing window ${window} on passage ${j}, lane ${lane}")}
+                missing+=1
+            }
+        }
+    }
+    std.sys.Stdio.eprintln("Valley week · ${lanes} lane paths · ${count} passages · ${witnesses} schedule samples · ${missing} missing")
+    std.sys.Stdio.eprintln("Continuity · ${joins} direct joins · ${gaps} off-map excursions · ${incident} broken joins")
+    if missing!=0 || incident!=0 || lanes!=flow_word(data,52) {return 83}
+    0
+}
+
+test "Valley continuity separates an off-map excursion from an interior gap" {
+    assert flow_join_state(0,1,0,1)==0
+    assert flow_join_state(0,1,1,1)== -1
+    let top=64*VALLEY_TILE_TOP
+    assert flow_join_state(0,top-1,30,top-1)==1
+    assert flow_join_state(0,top-1,30,top)== -1
+    assert flow_join_state(0,top-1,0,64*VALLEY_TILE_BOTTOM)== -1
+}

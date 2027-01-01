@@ -192,6 +192,14 @@ _NYE_FLAMINGO_ON = frozenset((
 ))
 
 
+# Main NB, Carson to Ogden, pinned Dec 26 survey. The extra left
+# pocket at Ogden is turn-only and is absent from the through offsets.
+_NYE_MAIN_NB = frozenset((
+    999044602, 1249454939, 1053837093, 226002336, 1032837700,
+    1020817622, 1032835328, 1026378986,
+))
+
+
 def approach_flags(edge, lane=None):
     """Dated windows for affected *approaches*, in addition to existing owners.
 
@@ -225,7 +233,13 @@ def approach_flags(edge, lane=None):
             return 8
     if name in ('hotel rio drive', 'rio drive') and -1370 < x < -720:
         return 8
-    if name in ('main street', 'fourth street', '4th street') and edge.source.imag > 0 and (
+    if name == 'main street' and edge.d == 1 and lane in (0, 1):
+        if edge.way in _NYE_MAIN_NB:
+            return 16 if lane == 1 else 32  # east curb vs modeled Plaza hold
+        # Begin the through hold at the Carson signal, before the junction.
+        if lane == 0 and edge.way == 999044603 and edge.entry in (13468648021, 13475897974):
+            return 32
+    if name in ('fourth street', '4th street') and edge.source.imag > 0 and (
             5300 < y < 6600 and 2080 < x < 3500):
         return 16
     return 0

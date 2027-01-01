@@ -37,6 +37,23 @@ class ValleyFlow(unittest.TestCase):
         ramp.d = -1
         self.assertEqual(flow.approach_flags(ramp, 1), 0)
 
+    def test_main_northbound_only_diverts_the_east_lane(self):
+        main = SimpleNamespace(way=999044602, d=1, entry=13468648023,
+                               road=SimpleNamespace(rank=3, points=(0,0,100,200),
+                                                    key=(0,'main street'), tags={}),
+                               source=1j)
+        def flags():
+            return [flow.approach_flags(main, lane) for lane in (0,1)]
+        self.assertEqual(flags(), [32,16])
+        main.way = 1026378986  # final through lanes past a left-only pocket
+        self.assertEqual(flags(), [32,16])
+        main.d = -1
+        self.assertEqual(flags(), [0,0])
+        main.d, main.way = 1, 999044603
+        self.assertEqual(flags(), [0,0])
+        main.entry = 13468648021
+        self.assertEqual(flags(), [32,0])
+
     def test_queue_capacity_and_repeating_green(self):
         for n in range(1, 27):
             times = flow.headways(173+n, n)
