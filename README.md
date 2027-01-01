@@ -14,13 +14,13 @@
 
 **100 desktop views** · [The Strip](#along-the-strip) · [Downtown](#downtown-and-the-arts-district) · [Fireworks](#new-year-fireworks) · [Airport](#airport-and-university) · [Silverton](#south-valley) · [Lakes](#water-in-the-valley) · [Ballparks](#across-the-west-side) · [Red Rock and Lake Mead](#beyond-the-last-blocks) · [Los Angeles](#los-angeles) · [Ports](#two-working-ports)
 
-Open any photo to see the individual characters. The first 90 views come from the Las Vegas map and the last 10 from Los Angeles. These are desktop renders at playable zooms. Each animation shows a crop of the screen immediately above it. Times are local. Traffic, crowds and fireworks are simulated.
+**90 views of Las Vegas and 10 of Los Angeles.** Open a picture to see its full desktop frame. The close-ups use whole characters from that same frame. When two pictures are stacked, the lower one enlarges a detail in the upper one. All times are local. Traffic, attendance and fireworks are simulated.
 
 ## A day in Las Vegas
 
 ### Along the Strip
 
-<a href="docs/gallery/readme-tour-bellagio.webp?raw=1"><img src="docs/gallery/readme-tour-bellagio.webp" alt="Bellagio fountains. White jets fan out in rows across Bellagio Lake." width="100%"></a>
+<a href="docs/gallery/readme-tour-bellagio.webp?raw=1"><img src="docs/focus/readme-tour-bellagio.webp" alt="Bellagio fountains. White jets fan out in rows across Bellagio Lake." width="100%"></a>
 
 **[Bellagio fountains](docs/BELLAGIOWIND.md)** · Dec 27 · 10:03 pm &nbsp; White jets fan out in rows across Bellagio Lake.
 
@@ -30,41 +30,41 @@ Open any photo to see the individual characters. The first 90 views come from th
 
 | [High Roller](docs/STRIP-LIGHTS.md) | [Paris Las Vegas](docs/parisiron.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-high-roller.webp?raw=1"><img src="docs/gallery/readme-tour-high-roller.webp" alt="High Roller. Colored cabin lights trace the rim of the observation wheel behind the LINQ." width="100%"></a> | <a href="docs/gallery/readme-tour-paris.webp?raw=1"><img src="docs/gallery/readme-tour-paris.webp" alt="Paris Las Vegas. Bands of light climb the lattice of the Eiffel Tower." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-high-roller.webp?raw=1"><img src="docs/focus/readme-tour-high-roller.webp" alt="High Roller. Colored cabin lights trace the rim of the observation wheel behind the LINQ." width="100%"></a> | <a href="docs/gallery/readme-tour-paris.webp?raw=1"><img src="docs/focus/readme-tour-paris.webp" alt="Paris Las Vegas. Bands of light climb the lattice of the Eiffel Tower." width="100%"></a> |
 | Dec 27 · 10:02 pm · Colored cabin lights trace the rim of the observation wheel behind the LINQ. | Dec 27 · 6:31 pm · Bands of light climb the lattice of the Eiffel Tower. |
 
 | [Grand Canal at the Venetian](docs/GONDOLAS.md) | [Sphere at night](docs/SPHERE.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-grand-canal.webp?raw=1"><img src="docs/gallery/readme-tour-grand-canal.webp" alt="Grand Canal at the Venetian. A warm glint marks the bow of a gondola on the outdoor lagoon." width="100%"></a> | <a href="docs/gallery/readme-tour-sphere.webp?raw=1"><img src="docs/gallery/readme-tour-sphere.webp" alt="Sphere at night. The changing light on the Sphere follows the curve of its screen." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-grand-canal.webp?raw=1"><img src="docs/focus/readme-tour-grand-canal.webp" alt="Grand Canal at the Venetian. A warm glint marks the bow of a gondola on the outdoor lagoon." width="100%"></a> | <a href="docs/gallery/readme-tour-sphere.webp?raw=1"><img src="docs/focus/readme-tour-sphere.webp" alt="Sphere at night. The changing light on the Sphere follows the curve of its screen." width="100%"></a> |
 | Dec 27 · 10:50 pm · A warm glint marks the bow of a gondola on the outdoor lagoon. | Dec 27 · 9:58 pm · The changing light on the Sphere follows the curve of its screen. |
 
 | [Wynn Golf Club](docs/GARDENS.md) | [Las Vegas Country Club](docs/CLUBRAIN.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-wynn.webp?raw=1"><img src="docs/gallery/readme-tour-wynn.webp" alt="Wynn Golf Club. Pale bunkers interrupt the green fairways between belts of trees." width="100%"></a> | <a href="docs/gallery/readme-trip-club.webp?raw=1"><img src="docs/gallery/readme-trip-club.webp" alt="Las Vegas Country Club. A narrow footbridge crosses the water beside the practice green." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-wynn.webp?raw=1"><img src="docs/focus/readme-tour-wynn.webp" alt="Wynn Golf Club. Pale bunkers interrupt the green fairways between belts of trees." width="100%"></a> | <a href="docs/gallery/readme-trip-club.webp?raw=1"><img src="docs/focus/readme-trip-club.webp" alt="Las Vegas Country Club. A narrow footbridge crosses the water beside the practice green." width="100%"></a><br><a href="docs/gallery/readme-trip-club.webp?raw=1"><img src="docs/focus/readme-trip-club-detail.webp" alt="Closer view. Las Vegas Country Club. A narrow footbridge crosses the water beside the practice green." width="100%"></a> |
 | Dec 31 · 12:00 pm · Pale bunkers interrupt the green fairways between belts of trees. | Jun 21 · 12:00 pm · A narrow footbridge crosses the water beside the practice green. |
 
 | Westgate monorail | [Rio towers](docs/WATCH.md#rio-towers) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-bonus-westgate.webp?raw=1"><img src="docs/gallery/readme-bonus-westgate.webp" alt="Westgate monorail. Find the two trains on the bend in the elevated guideway beside the hotel." width="100%"></a> | <a href="docs/gallery/readme-tour-rio.webp?raw=1"><img src="docs/gallery/readme-tour-rio.webp" alt="Rio towers. Blue and violet lights follow the curves of the two hotel towers." width="100%"></a> |
-| Jan 1 · 4:01 pm · Find the two trains on the bend in the elevated guideway beside the hotel. | Dec 27 · 10:05 pm · Blue and violet lights follow the curves of the two hotel towers. |
+| <a href="docs/gallery/readme-bonus-westgate.webp?raw=1"><img src="docs/focus/readme-bonus-westgate.webp" alt="Westgate monorail. Follow the curved guideway to the short silver cars at the center of the lower view." width="100%"></a><br><a href="docs/gallery/readme-bonus-westgate.webp?raw=1"><img src="docs/focus/readme-bonus-westgate-detail.webp" alt="Closer view. Westgate monorail. Follow the curved guideway to the short silver cars at the center of the lower view." width="100%"></a> | <a href="docs/gallery/readme-tour-rio.webp?raw=1"><img src="docs/focus/readme-tour-rio.webp" alt="Rio towers. Red bands curve across the left tower. Blue light wraps around the tower on the right." width="100%"></a> |
+| Jan 1 · 4:01 pm · Follow the curved guideway to the short silver cars at the center of the lower view. | Dec 27 · 10:05 pm · Red bands curve across the left tower. Blue light wraps around the tower on the right. |
 
 | [Grand Prix Plaza](docs/STRIP-FACADES.md) | [Circus Circus RV Park](docs/CIRCUS-RV.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-paddock.webp?raw=1"><img src="docs/gallery/readme-trip-paddock.webp" alt="Grand Prix Plaza. Two red strokes and a slanted numeral form the F1 mark on the paddock roof." width="100%"></a> | <a href="docs/gallery/readme-tour-circus-rv.webp?raw=1"><img src="docs/gallery/readme-tour-circus-rv.webp" alt="Circus Circus RV Park. An orange motorhome follows the narrow aisle beside the small blue pool." width="100%"></a> |
-| Dec 29 · 3:00 pm · Two red strokes and a slanted numeral form the F1 mark on the paddock roof. | Dec 29 · 2:03 pm · An orange motorhome follows the narrow aisle beside the small blue pool. |
+| <a href="docs/gallery/readme-trip-paddock.webp?raw=1"><img src="docs/focus/readme-trip-paddock.webp" alt="Grand Prix Plaza. The red F1 roof mark runs between the dark pit building and the white edge of the track." width="100%"></a><br><a href="docs/gallery/readme-trip-paddock.webp?raw=1"><img src="docs/focus/readme-trip-paddock-detail.webp" alt="Closer view. Grand Prix Plaza. The red F1 roof mark runs between the dark pit building and the white edge of the track." width="100%"></a> | <a href="docs/gallery/readme-tour-circus-rv.webp?raw=1"><img src="docs/focus/readme-tour-circus-rv.webp" alt="Circus Circus RV Park. An orange motorhome follows the narrow aisle beside the small blue pool." width="100%"></a><br><a href="docs/gallery/readme-tour-circus-rv.webp?raw=1"><img src="docs/focus/readme-tour-circus-rv-detail.webp" alt="Closer view. Circus Circus RV Park. An orange motorhome follows the narrow aisle beside the small blue pool." width="100%"></a> |
+| Dec 29 · 3:00 pm · The red F1 roof mark runs between the dark pit building and the white edge of the track. | Dec 29 · 2:03 pm · An orange motorhome follows the narrow aisle beside the small blue pool. |
 
 | [Fontainebleau Oasis](docs/OASIS.md) | [Big Shot at the STRAT](docs/BIGSHOT.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-rink.webp?raw=1"><img src="docs/gallery/readme-tour-rink.webp" alt="Fontainebleau Oasis. Two ice rinks glow on the pool deck below the curved hotel tower." width="100%"></a> | <a href="docs/gallery/readme-tour-strat-shot.webp?raw=1"><img src="docs/gallery/readme-tour-strat-shot.webp" alt="Big Shot at the STRAT. A red carriage rides the mast above the observation deck." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-rink.webp?raw=1"><img src="docs/focus/readme-tour-rink.webp" alt="Fontainebleau Oasis. Two ice rinks glow on the pool deck below the curved hotel tower." width="100%"></a><br><a href="docs/gallery/readme-tour-rink.webp?raw=1"><img src="docs/focus/readme-tour-rink-detail.webp" alt="Closer view. Fontainebleau Oasis. Two ice rinks glow on the pool deck below the curved hotel tower." width="100%"></a> | <a href="docs/gallery/readme-tour-strat-shot.webp?raw=1"><img src="docs/focus/readme-tour-strat-shot.webp" alt="Big Shot at the STRAT. A red carriage rides the mast above the observation deck." width="100%"></a><br><a href="docs/gallery/readme-tour-strat-shot.webp?raw=1"><img src="docs/focus/readme-tour-strat-shot-detail.webp" alt="Closer view. Big Shot at the STRAT. A red carriage rides the mast above the observation deck." width="100%"></a> |
 | Dec 27 · 7:30 pm · Two ice rinks glow on the pool deck below the curved hotel tower. | Dec 27 · 2:01 pm · A red carriage rides the mast above the observation deck. |
 
-<a href="docs/gallery/readme-tour-gateway.webp?raw=1"><img src="docs/gallery/readme-tour-gateway.webp" alt="Gateway Arches. Blue and white lights sweep across the paired arches above Las Vegas Boulevard." width="100%"></a>
+<a href="docs/gallery/readme-tour-gateway.webp?raw=1"><img src="docs/focus/readme-tour-gateway.webp" alt="Gateway Arches. Blue and white lights sweep across the paired arches above Las Vegas Boulevard." width="100%"></a>
 
 **[Gateway Arches](docs/GATEWAY.md)** · Dec 27 · 8:32 pm &nbsp; Blue and white lights sweep across the paired arches above Las Vegas Boulevard.
 
 ### South to the pyramid
 
-<a href="docs/gallery/readme-tour-apple-coaster.webp?raw=1"><img src="docs/gallery/readme-tour-apple-coaster.webp" alt="Big Apple Coaster. Look for the yellow train on the red track around New York-New York." width="100%"></a>
+<a href="docs/gallery/readme-tour-apple-coaster.webp?raw=1"><img src="docs/focus/readme-tour-apple-coaster.webp" alt="Big Apple Coaster. Look for the yellow train on the red track around New York-New York." width="100%"></a>
 
 **[Big Apple Coaster](docs/COASTER.md)** · Aug 8 · 11:01 am &nbsp; Look for the yellow train on the red track around New York-New York.
 
@@ -74,14 +74,14 @@ Open any photo to see the individual characters. The first 90 views come from th
 
 | [Tropicana ballpark site](docs/BALLPARK.md) | [T-Mobile Arena](docs/ARENA.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-ballpark.webp?raw=1"><img src="docs/gallery/readme-tour-ballpark.webp" alt="Tropicana ballpark site. Crane booms cross the unfinished bowl at the former Tropicana site." width="100%"></a> | <a href="docs/gallery/readme-show-hockey.webp?raw=1"><img src="docs/gallery/readme-show-hockey.webp" alt="T-Mobile Arena. Simulated arrivals fill the garage approaches before the scheduled January 2 Golden Knights game." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-ballpark.webp?raw=1"><img src="docs/focus/readme-tour-ballpark.webp" alt="Tropicana ballpark site. Crane booms cross the unfinished bowl at the former Tropicana site." width="100%"></a> | <a href="docs/gallery/readme-show-hockey.webp?raw=1"><img src="docs/focus/readme-show-hockey.webp" alt="T-Mobile Arena. Simulated arrivals fill the garage approaches before the scheduled January 2 Golden Knights game." width="100%"></a> |
 | Dec 30 · 12:01 pm · Crane booms cross the unfinished bowl at the former Tropicana site. | Jan 2 · 6:15 pm · Simulated arrivals fill the garage approaches before the scheduled January 2 Golden Knights game. |
 
-<a href="docs/gallery/readme-tour-luxor.webp?raw=1"><img src="docs/gallery/readme-tour-luxor.webp" alt="Luxor Sky Beam. The white beam rises from the tip of the pyramid across the freeway from Allegiant Stadium." width="100%"></a>
+<a href="docs/gallery/readme-tour-luxor.webp?raw=1"><img src="docs/focus/readme-tour-luxor.webp" alt="Luxor Sky Beam. The white beam rises from the tip of the pyramid across the freeway from Allegiant Stadium." width="100%"></a>
 
 **[Luxor Sky Beam](docs/LANDMARKS.md)** · Dec 27 · 10:00 pm &nbsp; The white beam rises from the tip of the pyramid across the freeway from Allegiant Stadium.
 
-<a href="docs/gallery/readme-tour-bay-tram.webp?raw=1"><img src="docs/gallery/readme-tour-bay-tram.webp" alt="Mandalay Bay tram. Two blue trains pass on the tracks beside Luxor." width="100%"></a>
+<a href="docs/gallery/readme-tour-bay-tram.webp?raw=1"><img src="docs/focus/readme-tour-bay-tram.webp" alt="Mandalay Bay tram. Two blue trains pass on the tracks beside Luxor." width="100%"></a>
 
 **[Mandalay Bay tram](docs/TRAM.md)** · Dec 29 · 12:08 pm &nbsp; Two blue trains pass on the tracks beside Luxor.
 
@@ -89,7 +89,7 @@ Open any photo to see the individual characters. The first 90 views come from th
 
 **Detail · 3.6× speed** &nbsp; Watch the two trams pass beside the pyramid.
 
-<a href="docs/gallery/readme-tour-mandalay-surf.webp?raw=1"><img src="docs/gallery/readme-tour-mandalay-surf.webp" alt="Mandalay Bay Beach. A crest of white water spreads across the turquoise pool toward the sand." width="100%"></a>
+<a href="docs/gallery/readme-tour-mandalay-surf.webp?raw=1"><img src="docs/focus/readme-tour-mandalay-surf.webp" alt="Mandalay Bay Beach. A crest of white water spreads across the turquoise pool toward the sand." width="100%"></a>
 
 **[Mandalay Bay Beach](docs/MANDALAY.md)** · Aug 8 · 12:30 pm &nbsp; A crest of white water spreads across the turquoise pool toward the sand.
 
@@ -99,15 +99,15 @@ Open any photo to see the individual characters. The first 90 views come from th
 
 | [Welcome to Fabulous Las Vegas](docs/WELCOME.md) | [I-15 at Russell Road](docs/RUSSELLFLOW.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-welcome.webp?raw=1"><img src="docs/gallery/readme-tour-welcome.webp" alt="Welcome to Fabulous Las Vegas. A camera flashes on the lawn beside the sign and its diagonal parking lot." width="100%"></a> | <a href="docs/gallery/readme-trip-russell-bridge.webp?raw=1"><img src="docs/gallery/readme-trip-russell-bridge.webp" alt="I-15 at Russell Road. Northbound traffic bunches up on the diagonal approach to the bridge." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-welcome.webp?raw=1"><img src="docs/focus/readme-tour-welcome.webp" alt="Welcome to Fabulous Las Vegas. A camera flashes on the lawn beside the sign and its diagonal parking lot." width="100%"></a> | <a href="docs/gallery/readme-trip-russell-bridge.webp?raw=1"><img src="docs/focus/readme-trip-russell-bridge.webp" alt="I-15 at Russell Road. Northbound traffic bunches up on the diagonal approach to the bridge." width="100%"></a> |
 | Dec 27 · 12:00 pm · A camera flashes on the lawn beside the sign and its diagonal parking lot. | Feb 5 · 8:22 am · Northbound traffic bunches up on the diagonal approach to the bridge. |
 
 | [Allegiant Stadium](docs/FIELD.md) | [Topgolf after dark](docs/TOPGOLF.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-field-tray.webp?raw=1"><img src="docs/gallery/readme-tour-field-tray.webp" alt="Allegiant Stadium. Part of the grass field sits outside the stadium on its sliding tray." width="100%"></a> | <a href="docs/gallery/readme-trip-topgolf.webp?raw=1"><img src="docs/gallery/readme-trip-topgolf.webp" alt="Topgolf after dark. Colored target rings spread out from the curved row of hitting bays." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-field-tray.webp?raw=1"><img src="docs/focus/readme-tour-field-tray.webp" alt="Allegiant Stadium. Part of the grass field sits outside the stadium on its sliding tray." width="100%"></a> | <a href="docs/gallery/readme-trip-topgolf.webp?raw=1"><img src="docs/focus/readme-trip-topgolf.webp" alt="Topgolf after dark. Colored target rings spread out from the curved row of hitting bays." width="100%"></a> |
 | Dec 27 · 7:32 pm · Part of the grass field sits outside the stadium on its sliding tray. | Dec 27 · 7:00 pm · Colored target rings spread out from the curved row of hitting bays. |
 
-<a href="docs/gallery/readme-trip-western.webp?raw=1"><img src="docs/gallery/readme-trip-western.webp" alt="Western Avenue rail corridor. Long pale industrial roofs line the railway near the bend in Highland Drive." width="100%"></a>
+<a href="docs/gallery/readme-trip-western.webp?raw=1"><img src="docs/focus/readme-trip-western.webp" alt="Western Avenue rail corridor. Long pale industrial roofs line the railway near the bend in Highland Drive." width="100%"></a>
 
 **Western Avenue rail corridor** · Dec 27 · 2:20 pm &nbsp; Long pale industrial roofs line the railway near the bend in Highland Drive.
 
@@ -115,29 +115,29 @@ Open any photo to see the individual characters. The first 90 views come from th
 
 | [Downtown Container Park](docs/MANTIS.md) | [Arts District](docs/ALLEY.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-mantis.webp?raw=1"><img src="docs/gallery/readme-tour-mantis.webp" alt="Downtown Container Park. Two orange flames rise from the antennae of the praying mantis at the entrance." width="100%"></a> | <a href="docs/gallery/readme-show-market.webp?raw=1"><img src="docs/gallery/readme-show-market.webp" alt="Arts District. Rows of vendor tents line both sides of Imperial Avenue for the September market." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-mantis.webp?raw=1"><img src="docs/focus/readme-tour-mantis.webp" alt="Downtown Container Park. Two orange flames rise from the antennae of the praying mantis at the entrance." width="100%"></a> | <a href="docs/gallery/readme-show-market.webp?raw=1"><img src="docs/focus/readme-show-market.webp" alt="Arts District. Rows of vendor tents line both sides of Imperial Avenue for the September market." width="100%"></a> |
 | Dec 27 · 6:30 pm · Two orange flames rise from the antennae of the praying mantis at the entrance. | Sep 20 · 1:05 pm · Rows of vendor tents line both sides of Imperial Avenue for the September market. |
 
 | [First Friday at Art Square](docs/ARTSQUARE.md) | [Symphony Park](docs/SYMPHONY.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-art-square.webp?raw=1"><img src="docs/gallery/readme-trip-art-square.webp" alt="First Friday at Art Square. Two bright rows fill Boulder Plaza across the street from a ring of food trucks." width="100%"></a> | <a href="docs/gallery/readme-tour-symphony.webp?raw=1"><img src="docs/gallery/readme-tour-symphony.webp" alt="Symphony Park. A Downtown Loop shuttle stops on Promenade Place west of Reynolds Hall." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-art-square.webp?raw=1"><img src="docs/focus/readme-trip-art-square.webp" alt="First Friday at Art Square. Two bright rows fill Boulder Plaza across the street from a ring of food trucks." width="100%"></a> | <a href="docs/gallery/readme-tour-symphony.webp?raw=1"><img src="docs/focus/readme-tour-symphony.webp" alt="Symphony Park. A Downtown Loop shuttle stops on Promenade Place west of Reynolds Hall." width="100%"></a> |
 | Sep 8 · 8:50 pm · Two bright rows fill Boulder Plaza across the street from a ring of food trucks. | Dec 27 · 1:32 pm · A Downtown Loop shuttle stops on Promenade Place west of Reynolds Hall. |
 
 | DISCOVERY Children’s Museum | Neon Boneyard |
 | :--- | :--- |
-| <a href="docs/gallery/readme-bonus-discovery.webp?raw=1"><img src="docs/gallery/readme-bonus-discovery.webp" alt="DISCOVERY Children’s Museum. The west doors face the morning walk from the parking garage in Symphony Park." width="100%"></a> | <a href="docs/gallery/readme-bonus-neon.webp?raw=1"><img src="docs/gallery/readme-bonus-neon.webp" alt="Neon Boneyard. Look to the upper right for the first glints of amber and pink in the sign yard." width="100%"></a> |
+| <a href="docs/gallery/readme-bonus-discovery.webp?raw=1"><img src="docs/focus/readme-bonus-discovery.webp" alt="DISCOVERY Children’s Museum. The west doors face the morning walk from the parking garage in Symphony Park." width="100%"></a> | <a href="docs/gallery/readme-bonus-neon.webp?raw=1"><img src="docs/focus/readme-bonus-neon.webp" alt="Neon Boneyard. Look to the upper right for the first glints of amber and pink in the sign yard." width="100%"></a> |
 | Dec 31 · 9:18 am · The west doors face the morning walk from the parking garage in Symphony Park. | Jan 1 · 4:52 pm · Look to the upper right for the first glints of amber and pink in the sign yard. |
 
 | [East Fremont Street](docs/FESTIVAL.md) | Springs Preserve |
 | :--- | :--- |
-| <a href="docs/gallery/readme-show-jackpot.webp?raw=1"><img src="docs/gallery/readme-show-jackpot.webp" alt="East Fremont Street. The outdoor Jackpot stage glows in the Llama Lot as the Fremont Street canopy lights up farther west." width="100%"></a> | <a href="docs/gallery/readme-bonus-boomtown.webp?raw=1"><img src="docs/gallery/readme-bonus-boomtown.webp" alt="Springs Preserve. A red engine and three turquoise coaches round the bend on the Boomtown train route." width="100%"></a> |
+| <a href="docs/gallery/readme-show-jackpot.webp?raw=1"><img src="docs/focus/readme-show-jackpot.webp" alt="East Fremont Street. The outdoor Jackpot stage glows in the Llama Lot as the Fremont Street canopy lights up farther west." width="100%"></a> | <a href="docs/gallery/readme-bonus-boomtown.webp?raw=1"><img src="docs/focus/readme-bonus-boomtown.webp" alt="Springs Preserve. A red engine and three turquoise coaches round the bend on the Boomtown train route." width="100%"></a> |
 | Dec 27 · 8:02 pm · The outdoor Jackpot stage glows in the Llama Lot as the Fremont Street canopy lights up farther west. | Dec 27 · 12:02 pm · A red engine and three turquoise coaches round the bend on the Boomtown train route. |
 
 ### New Year fireworks
 
 These two replays follow the first eight minutes of January 1, 2027. The launch sites follow the announced show. Individual bursts and their timing are estimates.
 
-<a href="docs/gallery/readme-skyline.webp?raw=1"><img src="docs/gallery/readme-skyline.webp" alt="New Year on the Strip. Follow the rooftop fireworks from the north end of the Strip toward the High Roller." width="100%"></a>
+<a href="docs/gallery/readme-skyline.webp?raw=1"><img src="docs/focus/readme-skyline.webp" alt="New Year on the Strip. Follow the rooftop fireworks from the north end of the Strip toward the High Roller." width="100%"></a>
 
 **[New Year on the Strip](docs/EVENTS.md)** · Jan 1 · 12:07 am &nbsp; Follow the rooftop fireworks from the north end of the Strip toward the High Roller.
 
@@ -145,7 +145,7 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 **Detail** &nbsp; Several rooftops launch in succession.
 
-<a href="docs/gallery/readme-plaza.webp?raw=1"><img src="docs/gallery/readme-plaza.webp" alt="The Plaza and Fremont Street. The bursts above the Plaza sit just west of the bright line of the Fremont Street canopy." width="100%"></a>
+<a href="docs/gallery/readme-plaza.webp?raw=1"><img src="docs/focus/readme-plaza.webp" alt="The Plaza and Fremont Street. The bursts above the Plaza sit just west of the bright line of the Fremont Street canopy." width="100%"></a>
 
 **[The Plaza and Fremont Street](docs/EVENTS.md)** · Jan 1 · 12:04 am &nbsp; The bursts above the Plaza sit just west of the bright line of the Fremont Street canopy.
 
@@ -159,11 +159,11 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 ### Airport and university
 
-<a href="docs/gallery/readme-terminal.webp?raw=1"><img src="docs/gallery/readme-terminal.webp" alt="Harry Reid International Airport. Follow the terminal loop around the garages, then trace the branches of the concourses out to the gates." width="100%"></a>
+<a href="docs/gallery/readme-terminal.webp?raw=1"><img src="docs/focus/readme-terminal.webp" alt="Harry Reid International Airport. Follow the terminal loop around the garages, then trace the branches of the concourses out to the gates." width="100%"></a>
 
 **[Harry Reid International Airport](docs/AIRPORT.md)** · Jun 21 · 12:00 pm &nbsp; Follow the terminal loop around the garages, then trace the branches of the concourses out to the gates.
 
-<a href="docs/gallery/readme-tour-pushback.webp?raw=1"><img src="docs/gallery/readme-tour-pushback.webp" alt="Harry Reid Airport D Gates. A simulated airliner backs away from a lit boarding bridge." width="100%"></a>
+<a href="docs/gallery/readme-tour-pushback.webp?raw=1"><img src="docs/focus/readme-tour-pushback.webp" alt="Harry Reid Airport D Gates. A simulated airliner backs away from a lit boarding bridge." width="100%"></a>
 
 **[Harry Reid Airport D Gates](docs/AIRPORT.md)** · Dec 27 · 11:40 pm &nbsp; A simulated airliner backs away from a lit boarding bridge.
 
@@ -173,52 +173,52 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | [Harry Reid Airport C Gates](docs/APM.md) | [Airbus departure](docs/AIRBUSLIGHTS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-c-gates.webp?raw=1"><img src="docs/gallery/readme-tour-c-gates.webp" alt="Harry Reid Airport C Gates. Lit windows mark a Green Line train on the exposed track below the terminal curb." width="100%"></a> | <a href="docs/gallery/readme-tour-runway.webp?raw=1"><img src="docs/gallery/readme-tour-runway.webp" alt="Airbus departure. A white light appears near the nose of a simulated A321 on its takeoff roll." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-c-gates.webp?raw=1"><img src="docs/focus/readme-tour-c-gates.webp" alt="Harry Reid Airport C Gates. Lit windows mark a Green Line train on the exposed track below the terminal curb." width="100%"></a> | <a href="docs/gallery/readme-tour-runway.webp?raw=1"><img src="docs/focus/readme-tour-runway.webp" alt="Airbus departure. A white light appears near the nose of a simulated A321 on its takeoff roll." width="100%"></a> |
 | Dec 28 · 3:45 am · Lit windows mark a Green Line train on the exposed track below the terminal curb. | Dec 28 · 6:05 pm · A white light appears near the nose of a simulated A321 on its takeoff roll. |
 
 | [Airport Connector](docs/BELTWAY.md) | [Thomas & Mack Center](docs/MACK.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-airport-fork.webp?raw=1"><img src="docs/gallery/readme-tour-airport-fork.webp" alt="Airport Connector. Two streams of red taillights split at the exit from Interstate 215 toward the airport." width="100%"></a> | <a href="docs/gallery/readme-tour-mack.webp?raw=1"><img src="docs/gallery/readme-tour-mack.webp" alt="Thomas &amp; Mack Center. Small groups gather below the entrance stairs of the white-domed arena." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-airport-fork.webp?raw=1"><img src="docs/focus/readme-tour-airport-fork.webp" alt="Airport Connector. Two streams of red taillights split at the exit from Interstate 215 toward the airport." width="100%"></a> | <a href="docs/gallery/readme-tour-mack.webp?raw=1"><img src="docs/focus/readme-tour-mack.webp" alt="Thomas &amp; Mack Center. Small groups gather below the entrance stairs of the white-domed arena." width="100%"></a> |
 | Dec 29 · 6:00 pm · Two streams of red taillights split at the exit from Interstate 215 toward the airport. | Dec 29 · 2:59 pm · Small groups gather below the entrance stairs of the white-domed arena. |
 
 | UNLV track and tennis courts | [North Las Vegas Airport](docs/VGTHOURS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-partridge.webp?raw=1"><img src="docs/gallery/readme-trip-partridge.webp" alt="UNLV track and tennis courts. The oval track encloses a dry infield near two rows of blue tennis courts." width="100%"></a> | <a href="docs/gallery/readme-trip-vgt.webp?raw=1"><img src="docs/gallery/readme-trip-vgt.webp" alt="North Las Vegas Airport. Blue taxiway lights stand out between the runways just before the tower closes." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-partridge.webp?raw=1"><img src="docs/focus/readme-trip-partridge.webp" alt="UNLV track and tennis courts. The oval track encloses a dry infield near two rows of blue tennis courts." width="100%"></a> | <a href="docs/gallery/readme-trip-vgt.webp?raw=1"><img src="docs/focus/readme-trip-vgt.webp" alt="North Las Vegas Airport. Blue taxiway lights stand out between the runways just before the tower closes." width="100%"></a> |
 | Jul 15 · 12:00 pm · The oval track encloses a dry infield near two rows of blue tennis courts. | Dec 27 · 7:59 pm · Blue taxiway lights stand out between the runways just before the tower closes. |
 
 ### South valley
 
-<a href="docs/gallery/readme-silverton.webp?raw=1"><img src="docs/gallery/readme-silverton.webp" alt="Silverton and Bass Pro Shops. The interchange frames the complex. Look for the hotel courtyard and the little lake at the entrance to Bass Pro Shops." width="100%"></a>
+<a href="docs/gallery/readme-silverton.webp?raw=1"><img src="docs/focus/readme-silverton.webp" alt="Silverton and Bass Pro Shops. The interchange frames the complex. Look for the hotel courtyard and the little lake at the entrance to Bass Pro Shops." width="100%"></a>
 
 **Silverton and Bass Pro Shops** · Dec 27 · 12:03 pm &nbsp; The interchange frames the complex. Look for the hotel courtyard and the little lake at the entrance to Bass Pro Shops.
 
-<a href="docs/gallery/readme-russell.webp?raw=1"><img src="docs/gallery/readme-russell.webp" alt="Pecos Road and Russell Road. Find the curved residential streets and the two ballfields at Del Sol beside the shopping lots." width="100%"></a>
+<a href="docs/gallery/readme-russell.webp?raw=1"><img src="docs/focus/readme-russell.webp" alt="Pecos Road and Russell Road. Find the curved residential streets and the two ballfields at Del Sol beside the shopping lots." width="100%"></a>
 
 **Pecos Road and Russell Road** · Jun 21 · 12:00 pm &nbsp; Find the curved residential streets and the two ballfields at Del Sol beside the shopping lots.
 
 | [Silverado Ranch Park](docs/HARMONIES.md) | [South Point](docs/RTC117.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-silverado.webp?raw=1"><img src="docs/gallery/readme-tour-silverado.webp" alt="Silverado Ranch Park. A visitor in turquoise stops at a hand crank near the east parking lot." width="100%"></a> | <a href="docs/gallery/readme-tour-rtc-117.webp?raw=1"><img src="docs/gallery/readme-tour-rtc-117.webp" alt="South Point. A blue Route 117 bus pulls up beside the hotel parking rows." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-silverado.webp?raw=1"><img src="docs/focus/readme-tour-silverado.webp" alt="Silverado Ranch Park. A visitor in turquoise stops at a hand crank near the east parking lot." width="100%"></a> | <a href="docs/gallery/readme-tour-rtc-117.webp?raw=1"><img src="docs/focus/readme-tour-rtc-117.webp" alt="South Point. A blue Route 117 bus pulls up beside the hotel parking rows." width="100%"></a> |
 | Feb 24 · 11:00 am · A visitor in turquoise stops at a hand crank near the east parking lot. | Dec 29 · 10:13 pm · A blue Route 117 bus pulls up beside the hotel parking rows. |
 
 | [New Year’s Eve at Town Square](docs/TOWNSQUARE.md) | [Sunset Park disc golf](docs/DISCGOLF.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-balloons.webp?raw=1"><img src="docs/gallery/readme-trip-balloons.webp" alt="New Year’s Eve at Town Square. A shower of colored balloons fills the lawn just after the noon countdown." width="100%"></a> | <a href="docs/gallery/readme-tour-long-drive.webp?raw=1"><img src="docs/gallery/readme-tour-long-drive.webp" alt="Sunset Park disc golf. A pink disc crosses the first fairway as the morning round begins." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-balloons.webp?raw=1"><img src="docs/focus/readme-trip-balloons.webp" alt="New Year’s Eve at Town Square. A shower of colored balloons fills the lawn just after the noon countdown." width="100%"></a> | <a href="docs/gallery/readme-tour-long-drive.webp?raw=1"><img src="docs/focus/readme-tour-long-drive.webp" alt="Sunset Park disc golf. A pink disc crosses the first fairway as the morning round begins." width="100%"></a> |
 | Dec 31 · 12:00 pm · A shower of colored balloons fills the lawn just after the noon countdown. | Mar 28 · 9:00 am · A pink disc crosses the first fairway as the morning round begins. |
 
 | [Horseman’s Park](docs/BARRELS.md) | [Ethel M Cactus Garden](docs/GARDEN.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-barrels.webp?raw=1"><img src="docs/gallery/readme-tour-barrels.webp" alt="Horseman’s Park. A horse and rider round the third barrel under the arena lights." width="100%"></a> | <a href="docs/gallery/readme-show-snow.webp?raw=1"><img src="docs/gallery/readme-show-snow.webp" alt="Ethel M Cactus Garden. Artificial snow drifts over the lawn beside the pavilion during the December 29 holiday program." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-barrels.webp?raw=1"><img src="docs/focus/readme-tour-barrels.webp" alt="Horseman’s Park. A horse and rider round the third barrel under the arena lights." width="100%"></a> | <a href="docs/gallery/readme-show-snow.webp?raw=1"><img src="docs/focus/readme-show-snow.webp" alt="Ethel M Cactus Garden. Artificial snow drifts over the lawn beside the pavilion during the December 29 holiday program." width="100%"></a> |
 | May 8 · 7:50 pm · A horse and rider round the third barrel under the arena lights. | Dec 29 · 5:45 pm · Artificial snow drifts over the lawn beside the pavilion during the December 29 holiday program. |
 
 | [Living Rose Street](docs/INNERBLOCKS.md) | [The Orleans](docs/ORLEANS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-living-rose.webp?raw=1"><img src="docs/gallery/readme-trip-living-rose.webp" alt="Living Rose Street. Rows of small roofs follow the side streets off Living Rose Street." width="100%"></a> | <a href="docs/gallery/readme-tour-orleans.webp?raw=1"><img src="docs/gallery/readme-tour-orleans.webp" alt="The Orleans. A line of amber lights runs beneath the green and gold hotel wings." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-living-rose.webp?raw=1"><img src="docs/focus/readme-trip-living-rose.webp" alt="Living Rose Street. Rows of small roofs follow the side streets off Living Rose Street." width="100%"></a> | <a href="docs/gallery/readme-tour-orleans.webp?raw=1"><img src="docs/focus/readme-tour-orleans.webp" alt="The Orleans. A line of amber lights runs beneath the green and gold hotel wings." width="100%"></a> |
 | Dec 27 · 2:55 pm · Rows of small roofs follow the side streets off Living Rose Street. | Dec 27 · 7:04 pm · A line of amber lights runs beneath the green and gold hotel wings. |
 
 ### Water in the valley
 
-<a href="docs/gallery/readme-tour-lagoon.webp?raw=1"><img src="docs/gallery/readme-tour-lagoon.webp" alt="Desert Shores. A gold paddle boat leaves a white wake on Lake Jacqueline above the swimming lagoon." width="100%"></a>
+<a href="docs/gallery/readme-tour-lagoon.webp?raw=1"><img src="docs/focus/readme-tour-lagoon.webp" alt="Desert Shores. A gold paddle boat leaves a white wake on Lake Jacqueline above the swimming lagoon." width="100%"></a>
 
 **[Desert Shores](docs/SHORES.md)** · Jul 18 · 10:31 am &nbsp; A gold paddle boat leaves a white wake on Lake Jacqueline above the swimming lagoon.
 
@@ -228,22 +228,22 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | [Lake Sahara](docs/WEST.md) | [Spanish Trail pools](docs/GATEPOOLS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-sahara.webp?raw=1"><img src="docs/gallery/readme-trip-sahara.webp" alt="Lake Sahara. Narrow canals reach between rows of houses along the lake." width="100%"></a> | <a href="docs/gallery/readme-tour-west-laps.webp?raw=1"><img src="docs/gallery/readme-tour-west-laps.webp" alt="Spanish Trail pools. Look for the red swim cap in the pool by the tennis courts." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-sahara.webp?raw=1"><img src="docs/focus/readme-trip-sahara.webp" alt="Lake Sahara. Narrow canals reach between rows of houses along the lake." width="100%"></a> | <a href="docs/gallery/readme-tour-west-laps.webp?raw=1"><img src="docs/focus/readme-tour-west-laps.webp" alt="Spanish Trail pools. Look for the red swim cap in the pool by the tennis courts." width="100%"></a> |
 | Jun 21 · 12:00 pm · Narrow canals reach between rows of houses along the lake. | Dec 27 · 9:07 am · Look for the red swim cap in the pool by the tennis courts. |
 
 | [Summerlin fairways](docs/SUMMERLIN.md) | [Red Rock Resort](docs/REDROCK.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-summerlin-golf.webp?raw=1"><img src="docs/gallery/readme-trip-summerlin-golf.webp" alt="Summerlin fairways. Ponds break up the long green fairways in the July sun." width="100%"></a> | <a href="docs/gallery/readme-trip-red-rock.webp?raw=1"><img src="docs/gallery/readme-trip-red-rock.webp" alt="Red Rock Resort. The hotel’s pale roof curves above the pool court." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-summerlin-golf.webp?raw=1"><img src="docs/focus/readme-trip-summerlin-golf.webp" alt="Summerlin fairways. Ponds break up the long green fairways in the July sun." width="100%"></a> | <a href="docs/gallery/readme-trip-red-rock.webp?raw=1"><img src="docs/focus/readme-trip-red-rock.webp" alt="Red Rock Resort. The hotel’s pale roof curves above the pool court." width="100%"></a> |
 | Jul 15 · 12:00 pm · Ponds break up the long green fairways in the July sun. | Dec 28 · 3:00 pm · The hotel’s pale roof curves above the pool court. |
 
 | [Curbside pickup near Spanish Trail](docs/MARKET.md) | Blue Willow Lane |
 | :--- | :--- |
-| <a href="docs/gallery/readme-tour-island.webp?raw=1"><img src="docs/gallery/readme-tour-island.webp" alt="Curbside pickup near Spanish Trail. Look for a red apron and a loaded grocery cart beside a blue car." width="100%"></a> | <a href="docs/gallery/readme-tour-willow-sx.webp?raw=1"><img src="docs/gallery/readme-tour-willow-sx.webp" alt="Blue Willow Lane. The eastbound Sahara Express opens its doors while the westbound bus waits at the light." width="100%"></a> |
+| <a href="docs/gallery/readme-tour-island.webp?raw=1"><img src="docs/focus/readme-tour-island.webp" alt="Curbside pickup near Spanish Trail. Look for a red apron and a loaded grocery cart beside a blue car." width="100%"></a> | <a href="docs/gallery/readme-tour-willow-sx.webp?raw=1"><img src="docs/focus/readme-tour-willow-sx.webp" alt="Blue Willow Lane. The eastbound Sahara Express opens its doors while the westbound bus waits at the light." width="100%"></a> |
 | May 9 · 4:05 pm · Look for a red apron and a loaded grocery cart beside a blue car. | Dec 28 · 12:50 pm · The eastbound Sahara Express opens its doors while the westbound bus waits at the light. |
 
 ### Across the west side
 
-<a href="docs/gallery/readme-tour-aviators.webp?raw=1"><img src="docs/gallery/readme-tour-aviators.webp" alt="Las Vegas Ballpark. The stands fill before the fielders appear at the 7:11 pm first pitch." width="100%"></a>
+<a href="docs/gallery/readme-tour-aviators.webp?raw=1"><img src="docs/focus/readme-tour-aviators.webp" alt="Las Vegas Ballpark. The stands fill before the fielders appear at the 7:11 pm first pitch." width="100%"></a>
 
 **[Las Vegas Ballpark](docs/AVIATORS.md)** · Mar 27 · 7:11 pm &nbsp; The stands fill before the fielders appear at the 7:11 pm first pitch.
 
@@ -253,25 +253,25 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | [Downtown Summerlin](docs/PARADE.md) | [Lorenzi Park](docs/GROWINGPITCHES.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-show-wagon.webp?raw=1"><img src="docs/gallery/readme-show-wagon.webp" alt="Downtown Summerlin. Four pairs of horses lead a red wagon along Park Centre Drive in the December 18 parade." width="100%"></a> | <a href="docs/gallery/readme-trip-lorenzi.webp?raw=1"><img src="docs/gallery/readme-trip-lorenzi.webp" alt="Lorenzi Park. Four green outfields fan out around a patch of pale paving." width="100%"></a> |
+| <a href="docs/gallery/readme-show-wagon.webp?raw=1"><img src="docs/focus/readme-show-wagon.webp" alt="Downtown Summerlin. Four pairs of horses lead a red wagon along Park Centre Drive in the December 18 parade." width="100%"></a> | <a href="docs/gallery/readme-trip-lorenzi.webp?raw=1"><img src="docs/focus/readme-trip-lorenzi.webp" alt="Lorenzi Park. Four green outfields fan out around a patch of pale paving." width="100%"></a> |
 | Dec 18 · 6:07 pm · Four pairs of horses lead a red wagon along Park Centre Drive in the December 18 parade. | Jul 3 · 12:00 pm · Four green outfields fan out around a patch of pale paving. |
 
 | [Paul Meyer Park](docs/SPRINGPARKS.md) | [Rainbow Family Park](docs/RAINBOWPARK.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-meyer.webp?raw=1"><img src="docs/gallery/readme-trip-meyer.webp" alt="Paul Meyer Park. Field lights pick out the curved dirt infield during an evening tryout." width="100%"></a> | <a href="docs/gallery/readme-trip-rainbow.webp?raw=1"><img src="docs/gallery/readme-trip-rainbow.webp" alt="Rainbow Family Park. Look for a turquoise splash pad between the five ballfields." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-meyer.webp?raw=1"><img src="docs/focus/readme-trip-meyer.webp" alt="Paul Meyer Park. Field lights pick out the curved dirt infield during an evening tryout." width="100%"></a> | <a href="docs/gallery/readme-trip-rainbow.webp?raw=1"><img src="docs/focus/readme-trip-rainbow.webp" alt="Rainbow Family Park. Look for a turquoise splash pad between the five ballfields." width="100%"></a> |
 | Jun 27 · 8:15 pm · Field lights pick out the curved dirt infield during an evening tryout. | Mar 16 · 3:00 pm · Look for a turquoise splash pad between the five ballfields. |
 
 | [Desert Breeze skatepark](docs/BREEZE.md) | [Rainbow Boulevard kart tracks](docs/KARTS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-breeze.webp?raw=1"><img src="docs/gallery/readme-trip-breeze.webp" alt="Desert Breeze skatepark. Floodlights reveal two concrete bowls and the twisting run between them." width="100%"></a> | <a href="docs/gallery/readme-tour-karts.webp?raw=1"><img src="docs/gallery/readme-tour-karts.webp" alt="Rainbow Boulevard kart tracks. A red kart takes the winding track to the left of the small oval." width="100%"></a> |
+| <a href="docs/gallery/readme-trip-breeze.webp?raw=1"><img src="docs/focus/readme-trip-breeze.webp" alt="Desert Breeze skatepark. Floodlights reveal two concrete bowls and the twisting run between them." width="100%"></a> | <a href="docs/gallery/readme-tour-karts.webp?raw=1"><img src="docs/focus/readme-tour-karts.webp" alt="Rainbow Boulevard kart tracks. A red kart takes the winding track to the left of the small oval." width="100%"></a> |
 | Jul 18 · 9:30 pm · Floodlights reveal two concrete bowls and the twisting run between them. | Dec 27 · 6:31 pm · A red kart takes the winding track to the left of the small oval. |
 
 | [St John the Baptist](docs/ELCAMINO.md) | [Spring Valley Community Park](docs/DOGRUN.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-trip-el-camino.webp?raw=1"><img src="docs/gallery/readme-trip-el-camino.webp" alt="St John the Baptist. A dome and a bell tower rise above the tile roofs on El Camino Road." width="100%"></a> | <a href="docs/gallery/readme-trip-dog-run.webp?raw=1"><img src="docs/gallery/readme-trip-dog-run.webp" alt="Spring Valley Community Park. Two tiny dogs share a sandy clearing between dark trees." width="100%"></a> |
-| Dec 27 · 10:00 am · A dome and a bell tower rise above the tile roofs on El Camino Road. | Dec 27 · 2:00 pm · Two tiny dogs share a sandy clearing between dark trees. |
+| <a href="docs/gallery/readme-trip-el-camino.webp?raw=1"><img src="docs/focus/readme-trip-el-camino.webp" alt="St John the Baptist. Sunday parking around the church and along both curbs of El Camino Road." width="100%"></a> | <a href="docs/gallery/readme-trip-dog-run.webp?raw=1"><img src="docs/focus/readme-trip-dog-run.webp" alt="Spring Valley Community Park. Two tiny dogs share a sandy clearing between dark trees." width="100%"></a> |
+| Jan 3 · 10:05 am · A Sunday service fills the lot. Look for parked cars along both curbs of El Camino Road. | Dec 27 · 2:00 pm · Two tiny dogs share a sandy clearing between dark trees. |
 
-<a href="docs/gallery/readme-bonus-forest.webp?raw=1"><img src="docs/gallery/readme-bonus-forest.webp" alt="Magical Forest. Look for blue lights along the slide and a warm headlamp on the train at Opportunity Village." width="100%"></a>
+<a href="docs/gallery/readme-bonus-forest.webp?raw=1"><img src="docs/focus/readme-bonus-forest.webp" alt="Magical Forest. Look for blue lights along the slide and a warm headlamp on the train at Opportunity Village." width="100%"></a>
 
 **[Magical Forest](docs/OAKEY.md)** · Jan 1 · 5:34 pm &nbsp; Look for blue lights along the slide and a warm headlamp on the train at Opportunity Village.
 
@@ -288,17 +288,17 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | [Blue Diamond](docs/BLUEDIAMOND.md) | [West Summerlin](docs/MOUNTAINROADS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-bluediamond-view.webp?raw=1"><img src="docs/gallery/readme-rim-bluediamond-view.webp" alt="Blue Diamond. Follow the road past the small patch of green in the middle of the rocky valley." width="100%"></a> | <a href="docs/gallery/readme-rim-cliff-day.webp?raw=1"><img src="docs/gallery/readme-rim-cliff-day.webp" alt="West Summerlin. A desert ridge meets the last streets and lawns beside the beltway." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-bluediamond-view.webp?raw=1"><img src="docs/focus/readme-rim-bluediamond-view.webp" alt="Blue Diamond. Follow the road past the small patch of green in the middle of the rocky valley." width="100%"></a> | <a href="docs/gallery/readme-rim-cliff-day.webp?raw=1"><img src="docs/gallery/readme-rim-cliff-day.webp" alt="West Summerlin. A desert ridge meets the last streets and lawns beside the beltway." width="100%"></a> |
 | Dec 26 · 11:25 am · Follow the road past the small patch of green in the middle of the rocky valley. | Dec 28 · 9:30 am · A desert ridge meets the last streets and lawns beside the beltway. |
 
 | [Gilcrease Orchard](docs/GILCREASE.md) | [Aliante](docs/OUTERHOMES.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-gilcrease-autumn-view.webp?raw=1"><img src="docs/gallery/readme-rim-gilcrease-autumn-view.webp" alt="Gilcrease Orchard. Look for rows of trees between large lots and the surrounding blocks of homes." width="100%"></a> | <a href="docs/gallery/readme-rim-aliante-view.webp?raw=1"><img src="docs/gallery/readme-rim-aliante-view.webp" alt="Aliante. The beltway cuts between the long greens and the looping residential streets." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-gilcrease-autumn-view.webp?raw=1"><img src="docs/focus/readme-rim-gilcrease-autumn-view.webp" alt="Gilcrease Orchard. Look for rows of trees between large lots and the surrounding blocks of homes." width="100%"></a> | <a href="docs/gallery/readme-rim-aliante-view.webp?raw=1"><img src="docs/focus/readme-rim-aliante-view.webp" alt="Aliante. The beltway cuts between the long greens and the looping residential streets." width="100%"></a> |
 | Oct 3 · 10:05 am · Look for rows of trees between large lots and the surrounding blocks of homes. | Jun 13 · 5:42 pm · The beltway cuts between the long greens and the looping residential streets. |
 
 | [Highlands Gardens Park](docs/OUTERHOMES.md) | [Las Vegas Motor Speedway](docs/SPEEDWAY.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-highlands-day.webp?raw=1"><img src="docs/gallery/readme-rim-highlands-day.webp" alt="Highlands Gardens Park. Tight rows of roofs follow the curve of the streets around the park." width="100%"></a> | <a href="docs/gallery/readme-rim-oval-yellow.webp?raw=1"><img src="docs/gallery/readme-rim-oval-yellow.webp" alt="Las Vegas Motor Speedway. The long oval and its grandstands fill the open ground beside the paddock." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-highlands-day.webp?raw=1"><img src="docs/focus/readme-rim-highlands-day.webp" alt="Highlands Gardens Park. Tight rows of roofs follow the curve of the streets around the park." width="100%"></a> | <a href="docs/gallery/readme-rim-oval-yellow.webp?raw=1"><img src="docs/focus/readme-rim-oval-yellow.webp" alt="Las Vegas Motor Speedway. The long oval and its grandstands fill the open ground beside the paddock." width="100%"></a> |
 | Dec 28 · 9:30 am · Tight rows of roofs follow the curve of the streets around the park. | Oct 4 · 3:07 pm · The long oval and its grandstands fill the open ground beside the paddock. |
 
 | [Henderson](docs/MOUNTAINSTREETS.md) | [Anthem Highlands](docs/OUTERHOMES.md) |
@@ -308,20 +308,20 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | [Railroad Pass](docs/RAILROADPASS.md) | [Boulder City](docs/VALLEYPLAN.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-railroad-pass-view.webp?raw=1"><img src="docs/gallery/readme-rim-railroad-pass-view.webp" alt="Railroad Pass. Follow the road between the dark ridge and the red outcrops." width="100%"></a> | <a href="docs/gallery/readme-rim-boulder-city.webp?raw=1"><img src="docs/gallery/readme-rim-boulder-city.webp" alt="Boulder City. A cluster of green ballfields stands out at the edge of the street grid." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-railroad-pass-view.webp?raw=1"><img src="docs/focus/readme-rim-railroad-pass-view.webp" alt="Railroad Pass. Follow the road between the dark ridge and the red outcrops." width="100%"></a> | <a href="docs/gallery/readme-rim-boulder-city.webp?raw=1"><img src="docs/focus/readme-rim-boulder-city.webp" alt="Boulder City. A cluster of green ballfields stands out at the edge of the street grid." width="100%"></a> |
 | Oct 3 · 10:17 am · Follow the road between the dark ridge and the red outcrops. | Dec 28 · 9:30 am · A cluster of green ballfields stands out at the edge of the street grid. |
 
 | [Hemenway Park](docs/HEMENWAY.md) | [Hemenway Harbor](docs/HARBORS.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-hemenway-view.webp?raw=1"><img src="docs/gallery/readme-rim-hemenway-view.webp" alt="Hemenway Park. A small green rectangle breaks the line of roofs near the foothills." width="100%"></a> | <a href="docs/gallery/readme-rim-harbor-noon.webp?raw=1"><img src="docs/gallery/readme-rim-harbor-noon.webp" alt="Hemenway Harbor. Two combs of slips face each other across a strip of dark blue water." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-hemenway-view.webp?raw=1"><img src="docs/focus/readme-rim-hemenway-view.webp" alt="Hemenway Park. A small green rectangle breaks the line of roofs near the foothills." width="100%"></a> | <a href="docs/gallery/readme-rim-harbor-noon.webp?raw=1"><img src="docs/focus/readme-rim-harbor-noon.webp" alt="Hemenway Harbor. Two combs of slips face each other across a strip of dark blue water." width="100%"></a> |
 | Jul 19 · 2:43 pm · A small green rectangle breaks the line of roofs near the foothills. | Dec 15 · 12:00 pm · Two combs of slips face each other across a strip of dark blue water. |
 
 | [Callville Bay](docs/MEADGROUND.md) | [Sloan](docs/VALLEYPLAN.md) |
 | :--- | :--- |
-| <a href="docs/gallery/readme-rim-callville-noon.webp?raw=1"><img src="docs/gallery/readme-rim-callville-noon.webp" alt="Callville Bay. Short fingers of dock extend into a narrow arm of Lake Mead." width="100%"></a> | <a href="docs/gallery/readme-rim-sloan.webp?raw=1"><img src="docs/gallery/readme-rim-sloan.webp" alt="Sloan. Long parallel lanes of I-15 thread between patches of development and bare desert." width="100%"></a> |
+| <a href="docs/gallery/readme-rim-callville-noon.webp?raw=1"><img src="docs/focus/readme-rim-callville-noon.webp" alt="Callville Bay. Short fingers of dock extend into a narrow arm of Lake Mead." width="100%"></a> | <a href="docs/gallery/readme-rim-sloan.webp?raw=1"><img src="docs/gallery/readme-rim-sloan.webp" alt="Sloan. Long parallel lanes of I-15 thread between patches of development and bare desert." width="100%"></a> |
 | Dec 15 · 12:00 pm · Short fingers of dock extend into a narrow arm of Lake Mead. | Dec 28 · 9:30 am · Long parallel lanes of I-15 thread between patches of development and bare desert. |
 
-<a href="docs/gallery/readme-rim-jean.webp?raw=1"><img src="docs/gallery/readme-rim-jean.webp" alt="Jean. The highway and the airfield run side by side across the desert floor." width="100%"></a>
+<a href="docs/gallery/readme-rim-jean.webp?raw=1"><img src="docs/focus/readme-rim-jean.webp" alt="Jean. The highway and the airfield run side by side across the desert floor." width="100%"></a>
 
 **[Jean](docs/VALLEYPLAN.md)** · Dec 28 · 9:30 am &nbsp; The highway and the airfield run side by side across the desert floor.
 
@@ -341,17 +341,17 @@ These two replays follow the first eight minutes of January 1, 2027. The launch 
 
 | Santa Monica Pier | [Los Angeles International Airport](docs/la/README.md) |
 | :--- | :--- |
-| <a href="docs/gallery/atlas-la-pier.webp?raw=1"><img src="docs/gallery/atlas-la-pier.webp" alt="Santa Monica Pier. The pier cuts a thin line across the sand and out into the Pacific." width="100%"></a> | <a href="docs/gallery/atlas-la-lax.webp?raw=1"><img src="docs/gallery/atlas-la-lax.webp" alt="Los Angeles International Airport. Two pairs of parallel runways flank the terminal roads, just inland from the beach." width="100%"></a> |
+| <a href="docs/gallery/atlas-la-pier.webp?raw=1"><img src="docs/focus/atlas-la-pier.webp" alt="Santa Monica Pier. The pier cuts a thin line across the sand and out into the Pacific." width="100%"></a> | <a href="docs/gallery/atlas-la-lax.webp?raw=1"><img src="docs/focus/atlas-la-lax.webp" alt="Los Angeles International Airport. Two pairs of parallel runways flank the terminal roads, just inland from the beach." width="100%"></a> |
 | Dec 27 · 2:00 pm · The pier cuts a thin line across the sand and out into the Pacific. | Dec 29 · 10:01 am · Two pairs of parallel runways flank the terminal roads, just inland from the beach. |
 
 | [I-10 and I-405](docs/la/PUBLIC-ROADS.md) | Echo Park Lake |
 | :--- | :--- |
-| <a href="docs/gallery/atlas-la-interchange.webp?raw=1"><img src="docs/gallery/atlas-la-interchange.webp" alt="I-10 and I-405. The freeway ramps form loops above the straight streets of West Los Angeles." width="100%"></a> | <a href="docs/gallery/atlas-la-echo-park.webp?raw=1"><img src="docs/gallery/atlas-la-echo-park.webp" alt="Echo Park Lake. A strip of green follows the banks of the lake among the houses." width="100%"></a> |
+| <a href="docs/gallery/atlas-la-interchange.webp?raw=1"><img src="docs/focus/atlas-la-interchange.webp" alt="I-10 and I-405. The freeway ramps form loops above the straight streets of West Los Angeles." width="100%"></a> | <a href="docs/gallery/atlas-la-echo-park.webp?raw=1"><img src="docs/focus/atlas-la-echo-park.webp" alt="Echo Park Lake. A strip of green follows the banks of the lake among the houses." width="100%"></a> |
 | Dec 27 · 2:00 pm · The freeway ramps form loops above the straight streets of West Los Angeles. | Dec 27 · 2:00 pm · A strip of green follows the banks of the lake among the houses. |
 
 | [Los Angeles Memorial Coliseum](docs/la/COLISEUM.md) | Downtown Los Angeles |
 | :--- | :--- |
-| <a href="docs/gallery/atlas-la-coliseum.webp?raw=1"><img src="docs/gallery/atlas-la-coliseum.webp" alt="Los Angeles Memorial Coliseum. The lit field stands out inside the oval bowl at Exposition Park." width="100%"></a> | <a href="docs/gallery/atlas-la-downtown.webp?raw=1"><img src="docs/gallery/atlas-la-downtown.webp" alt="Downtown Los Angeles. Long shadows from the central towers cross the downtown grid in late afternoon." width="100%"></a> |
+| <a href="docs/gallery/atlas-la-coliseum.webp?raw=1"><img src="docs/focus/atlas-la-coliseum.webp" alt="Los Angeles Memorial Coliseum. The lit field stands out inside the oval bowl at Exposition Park." width="100%"></a> | <a href="docs/gallery/atlas-la-downtown.webp?raw=1"><img src="docs/gallery/atlas-la-downtown.webp" alt="Downtown Los Angeles. Long shadows from the central towers cross the downtown grid in late afternoon." width="100%"></a> |
 | Oct 31 · 7:48 pm · The lit field stands out inside the oval bowl at Exposition Park. | Dec 27 · 4:24 pm · Long shadows from the central towers cross the downtown grid in late afternoon. |
 
 ### Two working ports
@@ -362,13 +362,13 @@ Follow a [pilot boat at the Port of Los Angeles](docs/la/HARBOR.md) or cross to 
 
 **[San Pedro Bay](docs/la/HARBOR.md)** · Dec 28 · 9:22 am &nbsp; Start at the breakwater and follow the shipping channels inland. The container yards face each other across the water.
 
-<a href="docs/gallery/atlas-la-pier-400.webp?raw=1"><img src="docs/gallery/atlas-la-pier-400.webp" alt="Port of Los Angeles · Pier 400. Rows of containers form orange and blue stripes across the terminal. Look for the ship alongside the quay." width="100%"></a>
+<a href="docs/gallery/atlas-la-pier-400.webp?raw=1"><img src="docs/focus/atlas-la-pier-400.webp" alt="Port of Los Angeles · Pier 400. Rows of containers form orange and blue stripes across the terminal. Look for the ship alongside the quay." width="100%"></a>
 
 **[Port of Los Angeles · Pier 400](docs/la/HARBOR.md)** · Dec 28 · 9:22 am &nbsp; Rows of containers form orange and blue stripes across the terminal. Look for the ship alongside the quay.
 
 | [Port of Long Beach · Middle Harbor](docs/la/HARBOR.md) | [Long Beach waterfront](docs/la/AQUALINK.md) |
 | :--- | :--- |
-| <a href="docs/gallery/atlas-la-pier-e-day.webp?raw=1"><img src="docs/gallery/atlas-la-pier-e-day.webp" alt="Port of Long Beach · Middle Harbor. The angled waterfront of Pier E wraps around a long, narrow slip." width="100%"></a> | <a href="docs/gallery/atlas-la-long-beach.webp?raw=1"><img src="docs/gallery/atlas-la-long-beach.webp" alt="Long Beach waterfront. Follow the channel from the docks toward downtown and the curve of the beach." width="100%"></a> |
+| <a href="docs/gallery/atlas-la-pier-e-day.webp?raw=1"><img src="docs/focus/atlas-la-pier-e-day.webp" alt="Port of Long Beach · Middle Harbor. The angled waterfront of Pier E wraps around a long, narrow slip." width="100%"></a> | <a href="docs/gallery/atlas-la-long-beach.webp?raw=1"><img src="docs/gallery/atlas-la-long-beach.webp" alt="Long Beach waterfront. Follow the channel from the docks toward downtown and the curve of the beach." width="100%"></a> |
 | Dec 27 · 2:00 pm · The angled waterfront of Pier E wraps around a long, narrow slip. | Dec 27 · 2:00 pm · Follow the channel from the docks toward downtown and the curve of the beach. |
 
 ## Barcelona and the coast
