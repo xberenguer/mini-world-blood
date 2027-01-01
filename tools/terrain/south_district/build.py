@@ -1,0 +1,112 @@
+"""Produce a checked, local-only numerical asset. See SOUTH-DISTRICT.md."""
+
+import argparse
+import hashlib
+import json
+import struct
+from pathlib import Path
+
+import google_crc32c
+import numpy as np
+from PIL import Image
+from scipy import ndimage as nd
+
+from . import grounds, roofs
+from .grid import BAY, SILVER, STAMP, Grid, read_ways, verified
+
+
+def observations(root, grid):
+    name = grid.name
+    height = np.load(verified(root / f"{name}-z.npy"), allow_pickle=False)
+    height = roofs.fill(height, height > -100)
+    # 1.8 m median. Heights are decimetres above a local ground fit.
+    h = nd.median_filter(height, 3)[grid.j, grid.i].astype("f") * 0.1
+    channels = []
+    for band in ("rgb", "nir"):
+        with Image.open(verified(root / f"{name}-{band}.png")) as image:
+            a = np.asarray(image)[::-1]
+            if a.ndim == 2:
+                a = a[..., None]
+            for c in np.moveaxis(a, -1, 0):
+                channels.append(nd.uniform_filter(c.astype("f"), 3)[grid.j, grid.i])
+    return roofs.Surface(h, *channels)
+
+
+def panel(root, block, names, ways, stats):
+    data = np.zeros((2 * block[3], 2 * block[2], 4), dtype="u1")
+    for name in names:
+        grid = Grid(name, block, data, ways)
+        field = observations(root, grid)
+        raised, footprints = roofs.buildings(grid, field, stats)
+        base = grounds.classify(grid, field, footprints)
+        take = raised[..., 0] != 0
+        base[take] = raised[take]
+        grid.data[grid.inside] = base[grid.inside]
+        print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
+        del grid, field, raised, footprints, base, take
+    return data
+
+
+def encode(blocks):
+    data = b"".join(block.tobytes() for block in blocks)
+    header = struct.pack(
+        "<16I",
+        0x31544453,
+        STAMP,
+        0xA3A10EA4,
+        google_crc32c.value(data),
+        *BAY,
+        *SILVER,
+        len(data),
+        0x2135795E,
+        0xD8AB8858,
+        0x74A4F5FB,
+    )
+    return header + data
+
+
+def survey(root, destination):
+    project = Path(__file__).resolve().parents[3]
+    if any(p.is_symlink() or p.resolve().is_relative_to(project) for p in (root, destination)):
+        raise ValueError("Keep local materials and measured geometry outside the checkout")
+    ways = read_ways(root)
+    stats = []
+    bay = panel(root, BAY, ("bay", "corridor", "north", "hangar"), ways, stats)
+    silver = panel(root, SILVER, ("silver",), ways, stats)
+    data = encode([bay, silver])
+    counts = np.bincount(bay[..., 0].ravel(), minlength=40) + np.bincount(
+        silver[..., 0].ravel(), minlength=40
+    )
+    print("buildings", len({v["key"] for v in stats}), "kinds", counts)
+    for c, m in [
+        (roofs.STORE, 8),
+        (roofs.CONVENTION, 4),
+        (roofs.CONVENTION, 5),
+        (roofs.BAY, 0),
+        (roofs.W, 0),
+        (roofs.BERKLEY, 0),
+    ]:
+        block = silver if c in (roofs.STORE, roofs.BERKLEY) else bay
+        count = np.count_nonzero((block[..., 0] == c) & (block[..., 2] == m))
+        print("material", c, m, count)
+        if count < 50:
+            raise ValueError("Missing landmark material")
+    if min(counts[k] for k in (14, 15, 16, 17, 24, 25, 28)) < 8:
+        raise ValueError("Incomplete relief")
+    print(
+        "SDT1",
+        len(data),
+        hex(struct.unpack_from("<I", data, 12)[0]),
+        hashlib.sha256(data).hexdigest(),
+    )
+    with destination.open("xb") as output:
+        output.write(data)
+    (root / "district-audit.json").write_text(json.dumps(stats, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("directory", type=Path)
+    p.add_argument("output", type=Path)
+    args = p.parse_args()
+    survey(args.directory, args.output)

@@ -1,0 +1,304 @@
+"""Recover stopped-down roof steps from 3DEP, never intensity or cast shade."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy import ndimage as nd
+
+from .grid import world
+
+# Material families shared with districtmaterials.blood. Separate the
+# two towers and the paired garage decks, which each have a distinct plan.
+BAY, W, PODIUM, CONVENTION, ARENA, GARAGE, SEASONS, PORCH = range(16, 24)
+STORE, BERKLEY, SILVER_DECK, HYATT, HANGAR, TERMINAL, HOTEL, SHED = range(24, 32)
+RETAIL, TANK, RESIDENTIAL, CANOPY, LODGE, SERVICE, CLUB, BRIDGE = range(32, 40)
+FAMILY = {
+    27858550: BAY,
+    118347176: W,
+    116660358: PODIUM,
+    116660354: CONVENTION,
+    27858551: ARENA,
+    111394032: GARAGE,
+    502624676: SEASONS,
+    364846553: PORCH,
+    196508094: STORE,
+    1036290086: BERKLEY,
+    196508107: SILVER_DECK,
+    1036290862: HYATT,
+    196508099: LODGE,
+    1037220077: SERVICE,
+    1424222042: SERVICE,
+    399368725: BRIDGE,
+    29710490: GARAGE,
+    73540518: GARAGE,
+    463885980: HANGAR,
+    463885977: HANGAR,
+    882171190: HANGAR,
+    296687564: HANGAR,
+    172577666: HANGAR,
+    297836711: HANGAR,
+    1459549405: HANGAR,
+    118369027: HANGAR,
+    118369028: HANGAR,
+    118369029: HANGAR,
+    118361200: HOTEL,
+    118362767: HOTEL,
+    118363803: HOTEL,
+    118366175: HOTEL,
+    133897094: HOTEL,
+    364846548: HOTEL,
+    364846546: HOTEL,
+    364846547: HOTEL,
+    133903810: CLUB,
+    128158172: CLUB,
+    399554454: CLUB,
+    364846554: PORCH,
+    364846555: CLUB,
+    364846557: CLUB,
+    1243659015: SHED,
+    463885982: SHED,
+}
+# Both recent work sites and separate registered surfaces. Never restore
+# an older building or impose geometry from a redevelopment drawing.
+EXCLUDE = {
+    691478555,
+    1249542290,
+    1246172350,
+    27858544,
+    1468590525,
+    399368722,
+    399368723,
+    135297591,
+    722990701,
+    116770006,
+    115645149,
+    128025409,
+    457939120,
+    457939128,
+    172577648,
+    1420110079,
+    118344867,
+    118344870,
+    118344871,
+    118345157,
+    127712208,
+    115646918,
+}
+# Metres above the fitted terrain. Restrict neighbouring tower returns,
+# atria, parked vehicles and road-level returns crossing outline edges.
+RANGE = {
+    BAY: (129, 146),
+    W: (145, 151),
+    PODIUM: (10, 36),
+    ARENA: (16, 26),
+    CONVENTION: (10, 41),
+    GARAGE: (2, 25),
+    PORCH: (5, 22),
+    SEASONS: (7, 21),
+    STORE: (4, 17),
+    BERKLEY: (44, 56),
+    SILVER_DECK: (11, 16),
+    HYATT: (6, 25),
+    SHED: (3, 26),
+    HANGAR: (4, 24),
+    TERMINAL: (4, 16),
+    HOTEL: (3, 56),
+    RETAIL: (2.5, 19),
+    TANK: (10, 19),
+    RESIDENTIAL: (3, 11),
+    LODGE: (5, 20),
+    CLUB: (3, 15),
+    SERVICE: (4, 32),
+    BRIDGE: (4, 17),
+}
+
+
+def family(key, tags):
+    if key in FAMILY:
+        return FAMILY[key]
+    if 1414161010 <= key <= 1414161026:
+        return RESIDENTIAL
+    kind = tags.get("building")
+    if tags.get("aeroway") == "hangar" or kind == "hangar":
+        return HANGAR
+    if tags.get("aeroway") == "terminal" or kind == "transportation":
+        return TERMINAL
+    if kind == "storage_tank":
+        return TANK
+    if tags.get("tourism") in ("hotel", "motel"):
+        return HOTEL
+    if kind in ("house", "detached", "apartments", "residential"):
+        return RESIDENTIAL
+    if kind in ("industrial", "warehouse") or 1266403153 <= key <= 1266403155:
+        return SHED
+    if kind == "roof":
+        return CANOPY
+    return RETAIL
+
+
+def protected_zone(grid, key, p):
+    e, n = p.centroid.x - 664000, p.centroid.y - 3995000
+    if grid.name == "silver":
+        # Exclude the changing development parcel and I-15 interchanges.
+        return (e > -80 and n < -4720) or (-720 < e < -337 and -5380 < n < -5200)
+    if key in FAMILY:
+        return False
+    # Luxor, the stadium, the former Tropicana site, active redevelopments
+    # and the registered central illustration have separate ownership.
+    return (
+        (e < -265 and 300 < n < 900)
+        or (-230 < e < 470 and n > 885)
+        or (470 < e < 885 and n > 965)
+        or (e < 875 and n > 1270)
+        or (275 < e < 430 and 320 < n < 452)
+        or (510 < e < 715 and 75 < n < 248)
+    )
+
+
+@dataclass
+class Surface:
+    height: np.ndarray
+    red: np.ndarray
+    green: np.ndarray
+    blue: np.ndarray
+    nir: np.ndarray
+
+
+def fill(z, usable):
+    """Nearest observed return at voids, then remove isolated edge spikes."""
+    if usable.all():
+        return z
+    index = nd.distance_transform_edt(~usable, return_distances=False, return_indices=True)
+    return z[tuple(index)]
+
+
+def normal(footprint):
+    # Outward normals from a smoothed signed edge in the native lattice,
+    # transformed as covectors into local east/north. Quantize in 22.5° steps.
+    inside = nd.distance_transform_edt(footprint)
+    distance = inside - nd.distance_transform_edt(~footprint)
+    smooth = nd.gaussian_filter(distance, 1.65)
+    dv, du = np.gradient(smooth)
+    direction = np.arctan2(0.267761 * du + 0.195327 * dv, -0.277079 * du + 0.186376 * dv)
+    return (np.rint(direction * (8 / np.pi)).astype("i") % 16), inside
+
+
+def materials(kind, heights, c, edge, e, n):
+    r, g, b = c
+    m = np.zeros(heights.shape, "u1")
+    cool = (g - r >= 6) & (b - r > -6) & (g < 221)
+    # Express whole membrane classes, not continuous photo brightness.
+    # No per-pixel darkening from occlusion or the old acquisition sun.
+    if kind in (CONVENTION,):
+        # In the SE hall the panels are navy with light east/west aisles.
+        # The long silver fields farther west have much less chroma.
+        se = (e >= 230) & (n < 288)
+        west = ~se & (r > 126) & (r < 194) & (np.abs(g - r) < 10) & (g - b < 15)
+        m[west] = 4
+        m[se & (b > r + 12) & (b > 75) & (r < 144)] = 5
+        m[(m == 0) & (r > 126) & (r < 177) & (r > g + 4)] = 2
+    elif kind in (GARAGE, SILVER_DECK):
+        m[:] = 9
+    elif kind in (BAY, W):
+        # The oblique NAIP view includes facade pixels here. Discard them.
+        m[heights >= (143 if kind == BAY else 149.5)] = 2
+    elif kind == STORE:
+        # White fields flank a long central gable. N/S ridge plus smaller
+        # pitched masses wrapping back around the east and front porches.
+        m[(r > 130) & (r < 219) & (g > r + 5) & (b > r + 1)] = 6
+        m[(e > -261) & (e < -241) & (n > -34) & (n < 28)] = 8
+        m[(m == 0) & (r < 207) & (r > 113)] = 2
+    elif kind in (SEASONS, PORCH, CLUB, LODGE, CANOPY):
+        m[(r < 207) & (r > 110)] = 2
+        m[cool | ((r < 205) & (g >= r) & (g - b > 12))] = 6
+        if kind == PORCH:
+            m[(edge <= 3.0) | cool] = 6
+    elif kind in (HANGAR, SHED, TERMINAL):
+        m[(r < 212) & (r > 133)] = 2
+        m[cool] = 11
+    elif kind == RESIDENTIAL:
+        m[(r - g > 18) & (r > 122)] = 14
+        m[(g >= r) & (r < 175)] = 13
+    elif kind not in (ARENA, TANK):
+        m[(r < 199) & (r > 128)] = 2
+        m[cool] = 11
+    # Local peaks on a roof are service equipment, not painted shadows.
+    relief = heights - nd.grey_opening(heights, size=(5, 5))
+    if kind not in (STORE, PORCH, LODGE, GARAGE, SILVER_DECK, ARENA, TANK):
+        m[(relief > 1.6) & (edge > 1.4) & (m == 0)] = 3
+    m[(edge <= 1.04) & (m != 6) & (m != 8)] = 1
+    return m
+
+
+def buildings(grid, field, stats):
+    candidates = []
+    blocked = []
+    for key, (tags, p) in grid.ways.items():
+        if not ("building" in tags or key in FAMILY) or p.area < 25:
+            continue
+        blocked.append(p.buffer(1.3))
+        if (
+            key in EXCLUDE
+            or tags.get("building") in ("no", "construction", "ruins")
+            or "construction" in tags
+            or protected_zone(grid, key, p)
+        ):
+            continue
+        # No clipped outline outside the covered apron and adjoining sheets.
+        if p.area < 43 or not grid.bounds.buffer(-1).contains(p.centroid):
+            continue
+        candidates.append((key, p, family(key, tags)))
+    # Physical priority, not OSM file order. Resolve overlapping podiums
+    # and garage polygons before exposing their higher occluding towers.
+    candidates.sort(key=lambda item: (-item[1].area, item[0]))
+    owner = grid.draw([(p, k) for k, p, _ in candidates], "int32")
+    footprints = grid.mask(blocked)
+    out = np.zeros(grid.shape + (4,), "u1")
+    for key, p, kind in candidates:
+        # Use the complete boundary for each building, even where a taller
+        # wing will hide it. Work locally to keep peak memory bounded.
+        x, y = p.exterior.xy if p.geom_type == "Polygon" else p.envelope.exterior.xy
+        a, b = world(x, y)
+        sx = slice(
+            max(0, int((min(a) - grid.left) * 2) - 5),
+            min(grid.shape[1], int((max(a) - grid.left) * 2) + 7),
+        )
+        sy = slice(
+            max(0, int((min(b) - grid.top) * 2) - 5),
+            min(grid.shape[0], int((max(b) - grid.top) * 2) + 7),
+        )
+        box = sy, sx
+        cover = owner[box] == key
+        if cover.sum() < 5:
+            continue
+        z = field.height[box]
+        lo, hi = RANGE.get(kind, (2.5, 15))
+        good = cover & (z >= lo) & (z <= hi)
+        if np.count_nonzero(good) < max(4, cover.sum() * 0.36):
+            continue
+        occupied = np.count_nonzero(cover & grid.inside[box])
+        if not occupied:
+            continue
+        axis, edge = normal(cover)
+        h = fill(z, good)
+        h = nd.median_filter(h, 3)
+        # Remove single-sample lidar pits on the narrow tower returns.
+        if kind in (BAY, W, BERKLEY, HYATT):
+            h = nd.grey_closing(h, size=(3, 3))
+        c = (field.red[box], field.green[box], field.blue[box])
+        surf = materials(kind, h, c, edge, grid.e[box], grid.n[box])
+        # Reserve upper nibble for coarse distance to the outer parapet.
+        face = axis | (np.minimum(15, np.rint(edge)).astype("i") << 4)
+        rise = np.rint(h * 0.55).clip(1, 96).astype("u1")
+        region = out[box]
+        region[cover] = np.stack([np.full_like(rise, kind), rise, surf, face], -1)[cover]
+        stats.append(
+            {
+                "key": key,
+                "sheet": grid.name,
+                "kind": kind,
+                "samples": int(occupied),
+                "metres": np.round(np.percentile(h[cover], [5, 50, 95]), 1).tolist(),
+            }
+        )
+    return out, footprints
