@@ -1,6 +1,6 @@
 namespace projector
 
-// One crawler inside, two outside. Positions, sizes and cycle times
+// Two exterior crawlers and the earlier interior unit. Positions and cycles
 // are illustrative. A lift represents a small bundle of material,
 // not one of the multi-hour truss installations. See BALLPARK.md.
 @derive(Copy)
@@ -104,30 +104,86 @@ fn yard_joint(v:YardProjection,j:YardJoint)->MapPin {
            y:v.foot.y+v.axis.y*j.reach+v.up.y*j.height}
 }
 
-// The bright rail, shaded rail and diagonals give the font a thin
-// silhouette even where the lattice runs along a character boundary.
+// Integrate a narrow stroke along its major axis. One coverage value
+// per crossed pixel avoids darkening a slope by repeatedly painting
+// its neighbours. At widths up to 1.40 the projected span never exceeds
+// two pixels, so the centre column and its two neighbours suffice.
+// yard_plot clips and records every tap for the usual final ASCII pass.
+priv fn yard_strand(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:MapPin,b:MapPin,width:f64,hue:u32,alpha:i32) {
+    if alpha<=0 {return}
+    let steep=std.f64.abs(b.y-a.y)>std.f64.abs(b.x-a.x)
+    let u=if steep {a.y} else {a.x}
+    let v=if steep {a.x} else {a.y}
+    let end=if steep {b.y} else {b.x}
+    let other=if steep {b.x} else {b.y}
+    let lo=std.f64.min(u,end)
+    let hi=std.f64.max(u,end)
+    if hi-lo<0.5 {yard_speck(mut pix,mut keys,mut tiles,p,a,hue,alpha/2);return}
+    let slope=(other-v)/(end-u)
+    let reach=0.5+0.5*width*std.f64.sqrt(1.0+slope*slope)
+    let first=std.f64.floor(lo+0.5).to_i32()
+    let last=std.f64.ceil(hi+0.5).to_i32()
+    for j in first..last {
+        let m=j.to_f64()
+        let start=std.f64.max(lo,m-0.5)
+        let stop=std.f64.min(hi,m+0.5)
+        let center=v+((start+stop)*0.5-u)*slope
+        let at=std.f64.round(center).to_i32()
+        let strength=(stop-start)*alpha.to_f64()
+        for k in (at-1)..=(at+1) {
+            let cover=std.f64.min(1.0,reach-std.f64.abs(k.to_f64()-center))
+            if cover<=0.0 {continue}
+            let q=std.f64.round(cover*strength).to_u32()
+            if q==0 {continue}
+            let x=if steep {k} else {j}
+            let y=if steep {j} else {k}
+            yard_plot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,hue,q)
+        }
+    }
+}
+
+// One stroke per chord. Taper both rails to the actual pins so there
+// is daylight through the first and last bays. Fixed bay indices keep
+// the same web members as the boom slews. Foreshortened panels narrow
+// continuously, without switching to another number of diagonals.
 priv fn yard_triangulate(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
         a:MapPin,b:MapPin,width:f64,bays:i32,face:u32,side:u32,alpha:i32) {
     let dx=b.x-a.x
     let dy=b.y-a.y
     let length=std.f64.sqrt(dx*dx+dy*dy)
-    if length<1.0 {park_dot(mut pix,mut keys,mut tiles,p,a,face,alpha);return}
-    let nx= -width*dy/length
-    let ny=width*dx/length
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,-nx,-ny),yard_move(b,-nx,-ny),side,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,nx,ny),yard_move(b,nx,ny),face,alpha)
-    // The paired truss chords continue between the diagonal braces.
-    // Give the near chord a second sample before the ASCII reduction.
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,0.4*nx,0.4*ny),
-        yard_move(b,0.4*nx,0.4*ny),face,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(a,-0.4*nx,-0.4*ny),
-        yard_move(b,-0.4*nx,-0.4*ny),side,alpha)
-    let u=yard_move(a,nx,ny)
+    if length<1.0 {yard_speck(mut pix,mut keys,mut tiles,p,a,side,alpha);return}
+    let scale=width/std.f64.max(length,3.8*bays.to_f64())
+    let nx= -dy*scale
+    let ny=dx*scale
+    let left=a
+    let right=a
     for j in 1i32..=bays {
         let q=play_line(a,b,j.to_f64()/bays.to_f64())
-        let v=if j%2==0 {yard_move(q,nx,ny)} else {yard_move(q,-nx,-ny)}
-        park_line(mut pix,mut keys,mut tiles,p,u,v,face,alpha)
-        u=v
+        let u=if j==bays {b} else {yard_move(q,nx,ny)}
+        let v=if j==bays {b} else {yard_move(q,-nx,-ny)}
+        if j>1 && j<bays {
+            if j%2==0 {yard_segment(mut pix,mut keys,mut tiles,p,left,v,side,alpha*9/16)}
+            else {yard_segment(mut pix,mut keys,mut tiles,p,right,u,side,alpha*9/16)}
+        }
+        yard_strand(mut pix,mut keys,mut tiles,p,right,v,1.22,side,alpha)
+        yard_strand(mut pix,mut keys,mut tiles,p,left,u,1.38,face,alpha)
+        left=u
+        right=v
+    }
+}
+
+// The crawlers stay on the ground while the machinery above them
+// turns. The paired shoes run along fixed site axes. Their dimensions
+// and orientation are estimates. Both runs share the same grade.
+priv fn yard_tracks(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,foot:MapPin,
+        cross:bool,shoe:u32,rim:u32,alpha:i32) {
+    for d in [ -3.6f64,3.6] {
+        let a=if cross {site_point(foot,d,-6.1,0.0)} else {site_point(foot,-6.1,d,0.0)}
+        let b=if cross {site_point(foot,d,6.1,0.0)} else {site_point(foot,6.1,d,0.0)}
+        yard_segment(mut pix,mut keys,mut tiles,p,a,b,shoe,alpha)
+        yard_segment(mut pix,mut keys,mut tiles,p,yard_move(a,0.0,-0.9),
+            yard_move(b,0.0,-0.9),rim,alpha*3/4)
     }
 }
 
@@ -145,70 +201,67 @@ priv fn yard_crane(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,o:MapPin,i:i
     let back=yard_joint(v,t.tail)
     let mast=yard_joint(v,t.derrick)
     let strut=yard_joint(v,t.strut)
-    let red=sun_pixel(if i==2 {0xbf4e35u32} else {0xb53e33},0x753a32,sky)
-    let light=sun_pixel(0xd57659,0x875249,sky)
-    let shade=sun_pixel(0x802b29,0x392029,sky)
-    let steel=sun_pixel(0xc6cfd6,0x625d66,sky)
-    let gray=sun_pixel(0x545767,0x302d39,sky)
-    let rope=sun_pixel(0x1d2032,0x75675f,sky)
-    let yellow=sun_pixel(0xf5ae25,0xc38336,sky)
-    let white=sun_pixel(0xfff6cc,0xf6d492,sky)
-    let black=sun_pixel(0x383541,0x181b23,sky)
-    // Paired tracks, counterweight, upper carriage and lit cab.
-    for j in 0i32..4 {
-        let y=j.to_f64()-1.0
-        let c=if j==1 {shade} else {black}
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(foot,-5.0,y),yard_move(foot,5.0,y-1.5),c,alpha)
-    }
-    for j in 0i32..3 {
-        let y=j.to_f64()
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(back,0.0,y),yard_move(pin,0.0,y),
-            if j==0 {light} else {shade},alpha)
-    }
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-3.0,0.0),yard_move(pin,3.0,0.0),red,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(pin,-1.0,1.0),yard_move(pin,2.0,1.0),white,alpha)
-    // A short rear derrick braces the carriage. The upper fork is
-    // separate, with the suspension cables running between its ends.
-    park_line(mut pix,mut keys,mut tiles,p,back,mast,rope,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,mast,strut,rope,alpha*3/4)
-    // Represent the pair of pendants as one narrow bundle. Their
-    // screen-space separation is otherwise smaller than a glyph.
-    let wire=sun_pixel(0x191727,0x837474,sky)
-    let dx=head.x-strut.x
-    let dy=head.y-strut.y
-    let reach=std.f64.max(1.0,std.f64.sqrt(dx*dx+dy*dy))
-    for line in -1i32..=1 {
-        let x=line.to_f64()*dy/reach
-        let y= -line.to_f64()*dx/reach
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(strut,x,y),
-            yard_move(head,x,y),wire,if line==0 {alpha} else {alpha*3/4})
-    }
-    let neutral=i==0
-    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,mast,1.1,6,
-        if neutral {steel} else {red},shade,alpha)
-    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,elbow,2.2,11,
-        if neutral {steel} else {red},if neutral {gray} else {shade},alpha)
-    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,strut,1.9,6,red,shade,alpha)
-    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,head,2.1,11,red,shade,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,elbow,head,light,alpha*3/4)
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(elbow,-2.0,0.0),
-        yard_move(elbow,2.0,0.0),light,alpha)
-    park_line(mut pix,mut keys,mut tiles,p,head,hook,rope,alpha*4/5)
-    park_line(mut pix,mut keys,mut tiles,p,yard_move(hook,-1.0,0.0),yard_move(hook,1.5,0.0),yellow,alpha)
+    // Oxide paint and dull galvanised steel. Some crawler lower sections
+    // use grey steel. Warm task light is limited to the cab glazing.
+    let red=sun_pixel(if i==2 {0xaf5946u32} else {0xa34034},0x74433b,sky)
+    let light=sun_pixel(0xc18567,0x694940,sky)
+    let shade=sun_pixel(0x452c2e,0x29212b,sky)
+    let steel=sun_pixel(0xbfc6c6,0x625964,sky)
+    let gray=sun_pixel(0x45434c,0x292833,sky)
+    let rope=sun_pixel(0x25232e,0x53484b,sky)
+    let shoe=sun_pixel(0x383538,0x181921,sky)
+    let glass=sun_pixel(0x53636a,0x866947,sky)
+    let block=sun_pixel(0xba8b44,0x71533a,sky)
+    yard_tracks(mut pix,mut keys,mut tiles,p,foot,i==1,shoe,gray,alpha)
+    // Slew bearing, revolving bed and short stack of rear ballast.
+    yard_segment(mut pix,mut keys,mut tiles,p,foot,pin,gray,alpha)
+    yard_segment(mut pix,mut keys,mut tiles,p,yard_move(back,0.0,1.0),
+        yard_move(pin,0.0,1.0),shade,alpha)
+    yard_segment(mut pix,mut keys,mut tiles,p,back,pin,red,alpha)
+    let ballast=play_line(back,pin,0.34)
+    yard_segment(mut pix,mut keys,mut tiles,p,back,ballast,gray,alpha)
+    yard_segment(mut pix,mut keys,mut tiles,p,yard_move(back,0.0,-1.0),
+        yard_move(ballast,0.0,-1.0),steel,alpha*3/4)
+    let cab=yard_joint(v,YardJoint{reach:3.2,height:t.heel.height})
+    yard_segment(mut pix,mut keys,mut tiles,p,pin,cab,red,alpha)
+    yard_segment(mut pix,mut keys,mut tiles,p,yard_move(cab,-1.2,-1.0),
+        yard_move(cab,1.2,-1.0),glass,alpha)
+    // Single tension lines between shared pins. No centre fill, extra
+    // outline or glow. The two lower members use the grey finish on
+    // the earlier interior machine and one of the outer rigs.
+    yard_segment(mut pix,mut keys,mut tiles,p,back,mast,rope,alpha*3/4)
+    yard_segment(mut pix,mut keys,mut tiles,p,mast,strut,rope,alpha*3/4)
+    yard_strand(mut pix,mut keys,mut tiles,p,strut,head,1.09,rope,alpha)
+    let neutral=i==0 || i==2
+    let main=if neutral {steel} else {red}
+    let edge=if neutral {gray} else {shade}
+    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,mast,0.95,4,main,edge,alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,pin,elbow,1.58,7,main,edge,alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,strut,1.13,5,red,shade,alpha)
+    yard_triangulate(mut pix,mut keys,mut tiles,p,elbow,head,1.43,8,red,shade,alpha)
+    yard_speck(mut pix,mut keys,mut tiles,p,elbow,light,alpha)
+    // The fall hangs on the tip x throughout the lift. A dark lower
+    // edge separates the small ochre block from the two sling legs.
+    yard_strand(mut pix,mut keys,mut tiles,p,head,hook,1.12,rope,alpha)
     if a.load!=0 {
         let q=alpha*a.load/256
         let left=yard_move(hook,-4.5,2.3)
         let right=yard_move(hook,4.5,2.3)
-        park_line(mut pix,mut keys,mut tiles,p,hook,left,rope,q)
-        park_line(mut pix,mut keys,mut tiles,p,hook,right,rope,q)
-        park_line(mut pix,mut keys,mut tiles,p,left,right,white,q)
-        park_line(mut pix,mut keys,mut tiles,p,yard_move(left,0.0,1.0),yard_move(right,0.0,1.0),black,q)
+        yard_segment(mut pix,mut keys,mut tiles,p,hook,left,rope,q)
+        yard_segment(mut pix,mut keys,mut tiles,p,hook,right,rope,q)
+        yard_segment(mut pix,mut keys,mut tiles,p,yard_move(left,0.0,1.0),
+            yard_move(right,0.0,1.0),shoe,q)
+        yard_segment(mut pix,mut keys,mut tiles,p,left,right,steel,q)
     }
+    yard_speck(mut pix,mut keys,mut tiles,p,hook,shoe,alpha)
+    yard_segment(mut pix,mut keys,mut tiles,p,yard_move(hook,-0.8,-1.0),
+        yard_move(hook,1.2,-1.0),block,alpha)
+    // Keep the original independent tip marker, its phase and pulse.
     let pulse=roof_curve((1.0+std.f64.cos(((ms+271*i.to_i64())%1820).to_f64()*std.f64.PI/910.0))*0.5)
-    park_dot(mut pix,mut keys,mut tiles,p,head,0xff392b,alpha)
+    yard_speck(mut pix,mut keys,mut tiles,p,head,0xff392b,alpha)
     if pulse>0.4 {
         let q=(pulse*alpha.to_f64()).to_i32()
-        park_dot(mut pix,mut keys,mut tiles,p,yard_move(head,0.0,-1.0),0xff8060,q)
-        park_dot(mut pix,mut keys,mut tiles,p,head,0xffdfb4,q)
+        yard_speck(mut pix,mut keys,mut tiles,p,yard_move(head,0.0,-1.0),0xff8060,q)
+        yard_speck(mut pix,mut keys,mut tiles,p,head,0xffdfb4,q)
     }
 }

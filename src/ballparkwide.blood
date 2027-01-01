@@ -1,0 +1,81 @@
+namespace projector
+
+// The detailed camera tracks changed glyphs and tiles. The regional
+// camera reuses one registered transparent crop, with an empty key slice.
+// All machinery uses the same world endpoints and clock on both paths.
+@inline
+priv fn yard_plot(mut pix:[u32],mut keys:[u64],mut tiles:u64,x:i32,y:i32,c:u32,a:u32) {
+    let pitch=if keys.len()==0 {YARD_W} else {0i32}
+    wide_stroke(mut pix,mut keys,mut tiles,x,y,c,a,pitch)
+}
+
+priv fn yard_speck(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,point:MapPin,c:u32,a:i32) {
+    if keys.len()!=0 {park_dot(mut pix,mut keys,mut tiles,p,point,c,a);return}
+    if a<=0 {return}
+    let x=std.f64.floor(point.x).to_i32()
+    let y=std.f64.floor(point.y).to_i32()
+    let dx=((point.x-x.to_f64())*256.0).to_i32()
+    let dy=((point.y-y.to_f64())*256.0).to_i32()
+    for j in 0i32..2 {
+        let v=if j==0 {256-dy} else {dy}
+        for i in 0i32..2 {
+            let u=if i==0 {256-dx} else {dx}
+            let hit=(u*v*a+32768)/65536
+            yard_plot(mut pix,mut keys,mut tiles,x+i-p.x,y+j-p.y,c,hit.to_u32())
+        }
+    }
+}
+
+priv fn yard_segment(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,
+        a:MapPin,b:MapPin,c:u32,alpha:i32) {
+    if keys.len()!=0 {park_line(mut pix,mut keys,mut tiles,p,a,b,c,alpha);return}
+    let size=std.f64.max(std.f64.abs(b.x-a.x),std.f64.abs(b.y-a.y))
+    let n=std.num.max(1i32,std.f64.ceil(size).to_i32())
+    for j in 0i32..n {
+        yard_speck(mut pix,mut keys,mut tiles,p,play_line(a,b,j.to_f64()/n.to_f64()),c,alpha)
+    }
+}
+
+// The survey integrates two by two footprints. Keep their area when
+// combining a dated slab or a cast with the finer moving layer.
+priv fn yard_block(mut out:[u32],x:i32,y:i32,c:u32,alpha:u32) {
+    let u=x-YARD_LEFT
+    let v=y-YARD_TOP
+    if u<0 || v<0 || u>=YARD_W-1 || v>=YARD_H-1 {return}
+    let k=(v*YARD_W+u).to_u64()
+    let step=YARD_W.to_u64()
+    let a=(std.num.min(255u32,alpha)<<24)|c
+    let hit=if out[k]==0 {a} else {0xff000000|twilight(c,out[k],alpha)}
+    out[k]=hit
+    out[k+1]=hit
+    out[k+step]=hit
+    out[k+step+1]=hit
+}
+
+// Recompose from the dated lot instead of stamping a roof over an
+// unrelated day's progress. No moving crane, beacon or sun in the atlas.
+priv fn wide_yard(mut dst:[u32],mut scratch:OrleansOverview,mut p:ProjectionCache,
+        left:i32,top:i32,n:i32,t:VegasTime,clock:DistrictClock,level:i32) {
+    let box=MapBox{left:YARD_LEFT/2,top:YARD_TOP/2,
+        right:(YARD_LEFT+YARD_W)/2,bottom:(YARD_TOP+YARD_H)/2}
+    let date=t.year*10000+t.month*100+t.day
+    if date<20250623 || !wide_event_visible(box,left,top,n) || !yard_registered(p.south) {return}
+    let stage=yard_stage(date)
+    yard_prepare(mut p.yard,stage)
+    let .Some(deck)=p.yard.deck else {return}
+    wide_ink_begin(mut scratch,box)
+    let size=(YARD_W*YARD_H).to_u64()
+    let pan=Pan{x:YARD_LEFT,y:YARD_TOP,extended:true}
+    let sky=sky_bands(level)
+    for i in deck.palette.first[0]..deck.palette.first[1] {
+        let q=deck.palette.colors[i]
+        yard_block(mut scratch.plate[..size],q.x,q.y,sun_pixel(q.day,q.night,sky),q.alpha)
+    }
+    if p.yard.floors>0 {
+        yard_shadows(mut scratch.plate[..size],mut p.yard.shadow,deck,pan,t,level,p.yard.floors,stage)
+    }
+    let empty=[0u64]
+    let tiles=0u64
+    yard_detail(mut scratch.plate[..size],mut empty[..0],mut tiles,pan,p.yard,level,clock,t,p.join)
+    wide_ink_finish(mut dst,mut scratch,box,left,top,n)
+}

@@ -61,6 +61,7 @@ priv fn yard_compile(mut pen:YardInk,lines:[YardBeam]) {
 }
 
 fn yard_paint(mut pix:[u32],p:Pan,sky:SkyBands,d:YardSteel,first:u64,stop:u64) {
+    let crop=pix.len()==(YARD_W*YARD_H).to_u64()
     let whole=p.x<=YARD_LEFT && p.y<=YARD_TOP && p.x+2560>=YARD_LEFT+YARD_W &&
         p.y+1664>=YARD_TOP+YARD_H
     let bias=if whole {((YARD_TOP-p.y)*2560+YARD_LEFT-p.x).to_u64()} else {0u64}
@@ -69,7 +70,15 @@ fn yard_paint(mut pix:[u32],p:Pan,sky:SkyBands,d:YardSteel,first:u64,stop:u64) {
         let line=d.lines[j]
         let color=sun_pixel(line.day,line.night,sky)
         let next=d.paint.end[j]
-        if whole {
+        if crop {
+            let empty=[0u64]
+            let tiles=0u64
+            for i in k..next {
+                let tap=d.paint.taps[i]
+                let delta=(tap&0xffffff).to_i32()
+                wide_stroke(mut pix,mut empty[..0],mut tiles,delta%2560,delta/2560,color,1+(tap>>24),YARD_W)
+            }
+        } else if whole {
             for i in k..next {
                 let tap=d.paint.taps[i]
                 let index=bias+(tap&0xffffff).to_u64()
@@ -102,6 +111,47 @@ fn yard_damage(mut keys:[u64],mut tiles:u64,p:Pan,rows:[YardRow]) {
         for i in lo/5..=hi/5 {
             mark_foreground(mut keys,i,j)
             tiles=tiles|(1u64<<(8*(j/34)+i/64).to_u64())
+        }
+    }
+}
+
+// The terrain has already been typeset by the time the open steel is
+// sampled. Its high-contrast O's can outweigh the whole white chord
+// when letter_finish chooses the final glyph. In cells touched by the
+// bowl, retain the measured mean and reduce that first ink pass. Visit
+// each cell once. yard_damage covers exactly these cells for restoration.
+priv fn yard_backing(mut pix:[u32],p:Pan,rows:[YardRow]) {
+    let o=yard_origin()
+    let lx=o.x.to_i32()-86-p.x
+    let ly=o.y.to_i32()-92-p.y
+    if lx>=2560 || lx+172<0 || ly>=1664 || ly+154<0 {return}
+    let row= -1i32
+    let touched=0u64
+    let base=std.num.max(0,lx)/5
+    for span in rows {
+        let y=span.y-p.y
+        if y<ly || y>ly+154 || y<0 || y>=1664 {continue}
+        let lo=std.num.max(std.num.max(0,lx),span.left-p.x)
+        let hi=std.num.min(std.num.min(2559,lx+172),span.right-p.x)
+        if hi<lo {continue}
+        let band=(y+1)/7
+        if row!=band {row=band;touched=0}
+        let height=if band==0 || band==237 {6u64} else {7}
+        for cell in lo/5..=hi/5 {
+            let bit=1u64<<(cell-base).to_u64()
+            if touched&bit!=0 {continue}
+            touched=touched|bit
+            let first=(std.num.max(0,band*7-1)*2560+cell*5).to_u64()
+            let total=0u64
+            for j in 0u64..height {
+                let start=first+j*2560
+                for i in 0u64..5 {total+=wide(pix[start+i])}
+            }
+            let color=letter_mean(total,height*5)
+            for j in 0u64..height {
+                let start=first+j*2560
+                for i in 0u64..5 {pix[start+i]=twilight(color,pix[start+i],184)}
+            }
         }
     }
 }

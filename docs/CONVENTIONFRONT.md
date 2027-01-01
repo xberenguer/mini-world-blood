@@ -29,6 +29,16 @@ The [2024 reroof specifications](https://awfarrell.com/farrell-roofing-project-o
 
 The material pass represents the completed campus across the clock. It cannot reproduce earlier construction stages, extend the surveyed silhouette, move traffic masks or recalculate building heights for sun occlusion. Retain the existing solar contribution. The distant east entrance is largely turned away. No specific rear artwork or uncertain extensions are added.
 
+## Roof equipment
+
+The [compact raised areas](../src/conventionroofs.blood) are 102 local
+height peaks on the east campus. They also have distinct darker centers
+in both the visible and near-infrared May 2024 NAIP data. The measured
+dimensions are rounded, and the small tones represent roof housings
+without identifying their function. The broad white membrane, the
+separate South Hall bank and the renovated glass lobby stay distinct.
+The 2022 heights and 2024 imagery cannot rule out later equipment changes.
+
 ## Checks for integration
 
 The [tests](../src/conventionfronttests.blood) exercise roof profiles, glazing direction, mask holes, strides, repeated application and exposure isolation. Compare the integrated and original final ASCII at native pan (−107, −1192), then move one pixel on each axis and zoom out. Check the entrance corner near (1722, 752) in that native view, the gap over Desert Inn, the long South ridge, and the unchanged West roof and bridge. Inspect day, dusk, night, motion, release and the solar pass. Recheck the road and ASCII proofs before promotion.
