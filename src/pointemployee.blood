@@ -1,0 +1,167 @@
+namespace projector
+
+// One public road-end sample near the Antimony sidewalk, NOT a known
+// resident, address or driveway. OSM 2026-12-26 © OpenStreetMap
+// contributors, ODbL, ways 1083812171 and 1364319866. Extend the two
+// ends of the existing surveyed South Point corridor to a different
+// curb and the reserved guest-facing row beside aisle 775419073.
+// All shifts, poses, absences and waiting times are estimates.
+const EMPLOYEE_HOME:i32=3100000
+const EMPLOYEE_SHIFT:i32=50
+const EMPLOYEE_IN:i32=19200
+const EMPLOYEE_OUT:i32=28000
+
+@derive(Copy,Eq)
+struct PointEmployee {
+    trip:HouseholdTrip=HouseholdTrip{},wait:MealWait=MealWait{}
+}
+
+priv fn employee_clear(t:VegasTime,at:i32)->bool {
+    for i in 0i32..3 {
+        let q=point_visit_during(t,i,at-180,at+180)
+        if q.arrive!=0 && (std.i32.abs(q.arrive-at)<180 || std.i32.abs(q.leave-at)<180) {return false}
+    }
+    true
+}
+
+priv fn employee_day(b:StripDiary)->PointEmployee {
+    if b.day<vegas_january(2026)+359 || b.origin<0 {return PointEmployee{}}
+    let day=b.day.to_i64()
+    let d=home_date(b.day)
+    // Wednesday through Sunday. Keep the same job, home and car.
+    if (d.week&121)==0 || auto_seed(day,8131)%24==0 {return PointEmployee{}}
+    let a=17100+auto_seed(day,8132)%541
+    let t=vegas_date(b.origin+43200000)
+    if !employee_clear(t,a) {return PointEmployee{}}
+    let arrive=b.origin+a.to_i64()*1000
+    let entrance=arrive-EMPLOYEE_IN.to_i64()
+    let h=household(EMPLOYEE_HOME)
+    // Later than the last possible brunch. Stay at work a little longer
+    // if a pre-existing park return or event would own the same aisle.
+    for i in 0i32..5 {
+        let s=46200+auto_seed(day,8133)%721+i*200
+        if !employee_clear(t,s) {continue}
+        let exit=b.origin+s.to_i64()*1000
+        let road=exit+EMPLOYEE_OUT.to_i64()
+        let w=meal_wait(entrance,road-35000)
+        let leave=entrance-meal_duration(w,false).to_i64()-4000
+        let back=road+meal_duration(w,true).to_i64()-3600
+        let blocked=false
+        for v in b.ranch {
+            let q=v.trip.request
+            if (back-80000<q.back+4000 && q.back-80000<back+4000) ||
+                    (back-80000<q.leave+54000 && q.leave<back+4000) {blocked=true;break}
+        }
+        if blocked {continue}
+        let plan=household_plan(h)
+        let trip=household_book(mut plan,HouseholdRequest{place:EMPLOYEE_SHIFT,
+            leave:leave,arrive:arrive,exit:exit,back:back})
+        if trip.mode==.Drive {return PointEmployee{trip:trip,wait:w}}
+        break
+    }
+    PointEmployee{}
+}
+
+fn employee_shift(b:StripDiary)->HouseholdTrip {b.employee.trip}
+
+priv fn employee_bay(back:bool,ms:i32)->RanchRoute {
+    let u=231.5f64
+    let v=69.38f64
+    let x=1.0f64
+    let y=0.0f64
+    if !back {
+        if ms<8200 {
+            let t=ms.to_f64()/8200.0
+            // 21.22 m, match the road tangent, then slow for the turn.
+            let f=1.0-t
+            v=75.78+f*(11.48+f*(9.813333333-0.073333333*f))
+            u=225.1
+            x=0.0
+            y= -1.0
+        } else {
+            let a=(ms-8200).to_f64()/11000.0
+            let angle=std.f64.TAU*0.25*a*(1.54-0.08*a-0.46*a*a)
+            x=std.f64.sin(angle)
+            y= -std.f64.cos(angle)
+            u+=6.4*y
+            v+=6.4*(1.0-x)
+        }
+    } else if ms<15000 {
+        let a=ms.to_f64()/15000.0
+        let angle=std.f64.TAU*0.25*a*a*(3.0-2.0*a)
+        x=std.f64.cos(angle)
+        y=std.f64.sin(angle)
+        u-=6.4*y
+        v-=6.4*(1.0-x)
+    } else {
+        let t=std.f64.max(0.0,(ms-16000).to_f64()*0.001)
+        let run=2.0*(12.0-34.12/3.6)
+        u=225.1
+        v=62.98+3.6*(if t<run {t*t/(2.0*run)} else {t-run/2.0})
+        x=0.0
+        y=1.0
+    }
+    let p=point_pin(u,v,0.0)
+    let q=point_pin(u+x,v+y,0.0)
+    let dx=q.x-p.x
+    let dy=q.y-p.y
+    let length=std.f64.sqrt(dx*dx+dy*dy)
+    let brake=if back {(ms>=12000 && ms<16000) || ms<700} else {ms<7900 || ms>=16100}
+    RanchRoute{p:RoadPoint{x:(p.x-0.5)*0.5,y:(p.y-0.5)*0.5,dx:dx/length,dy:dy/length},
+        brake:if brake {256i32} else {0},reverse:back && ms<15000,fade:256}
+}
+
+priv fn employee_pose(e:PointEmployee,now:i64)->RanchRoute {
+    let r=e.trip.request
+    let phase=household_phase(e.trip,now)
+    if phase==.Home {
+        return RanchRoute{p:ranch_direction(-244.0,-416.2,1.0,0.0),fade:256,parked:true}
+    }
+    if phase==.AtDestination {
+        let q=employee_bay(true,0)
+        q.reverse=false
+        q.brake=0
+        q.parked=true
+        return q
+    }
+    if phase==.Outbound {
+        let ms=(now-r.leave).to_i32()
+        if ms<9000 {return ranch_drive([(0i32,-2440,-4162,0,0),(90,-2090,-4140,50,0)],ms)}
+        let left=(r.arrive-now).to_i32()
+        if left<=EMPLOYEE_IN {return employee_bay(false,EMPLOYEE_IN-left)}
+        return meal_road_pose(e.wait,false,ms-4000)
+    }
+    let ms=(now-r.exit).to_i32()
+    if ms<EMPLOYEE_OUT {return employee_bay(true,ms)}
+    let left=(r.back-now).to_i32()
+    if left<=5500 {return ranch_drive([(0i32,-2527,-4139,30,0),(55,-2440,-4162,0,0)],5500-left)}
+    meal_road_pose(e.wait,true,ms-EMPLOYEE_OUT)
+}
+
+priv fn employee_ok(map:South,local:bool)->bool {
+    ranch_registered(map,local) && map.valley is .Some(v) && v.meal_road &&
+        v.point is .Some(site) && site.rtc117 && site.mask.len()==(POINT_W*POINT_H).to_u64()
+}
+
+fn employee_near(mut view:[u32],mut marks:[u64],mut b:StripDiary,map:South,pan:Pan,
+        local:bool,now:i64,t:VegasTime,level:i32) {
+    if pan.road_backdrop || !pan.valley || now<DIAL_FIRST || now>DIAL_LAST ||
+        !south_overlap(pan,3810,2690,4210,2870) || !employee_ok(map,local) {return}
+    strip_plan(mut b,life_day(now,t))
+    if b.day<vegas_january(2026)+359 {return}
+    let e=b.employee
+    let id=household_car(household(EMPLOYEE_HOME),0)
+    let _=ranch_car(mut view,mut marks,map,pan,t,level,employee_pose(e,now),id,life_paint(id))
+}
+
+fn employee_wide(mut field:[u32],mut b:StripDiary,mut fleet:HomeFleet,map:South,
+        x:i32,y:i32,n:i32,now:i64,t:VegasTime,level:i32) {
+    if n<=128 || now<DIAL_FIRST || now>DIAL_LAST || !wide_event_visible(
+        MapBox{left:3810,top:2690,right:4210,bottom:2870},x,y,n) ||
+        !employee_ok(map,fleet.raw.len()!=0) {return}
+    strip_plan(mut b,life_day(now,t))
+    if b.day<vegas_january(2026)+359 {return}
+    let e=b.employee
+    let id=household_car(household(EMPLOYEE_HOME),0)
+    let _=ranch_wide_car(mut field,mut fleet.ink,map,x,y,n,t,level,employee_pose(e,now),id,life_paint(id))
+}

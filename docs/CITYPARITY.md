@@ -350,3 +350,5 @@ Keep the original test and a local LA comparison for each fix. Vegas **pan**, **
 | To record | LA performance | Baseline and candidate | Same two-way route | Pending | Pending | Verify next build |
 | To record | LA 1× traffic | SR 60 and district evidence | Same weekday, weekend and night | Pending | Pending | Verify next build |
 | To record | Vegas reviewed LED fix | Program, mesh and exposure rate | Independent loops and zoom | Pending | Pending | Verify next build |
+
+The [Vegas casino shift and parking pass](RESORTPARKING.md) uses local headcounts, commuting weights, surveyed rows and a Pacific clock. LA can reuse the household, paint and appointment logic after a local survey. No Vegas lot geometry or staffing totals are assigned to LA or Barcelona.

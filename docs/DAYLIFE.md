@@ -11,6 +11,100 @@ bus timetable constrain them. Nobody is being tracked. The following
 The loops compress time, skip indoor waits between clips and repeat.
 Each still is a frame from its loop.
 
+See [resort parking and overnight shifts](RESORTPARKING.md) for the
+survey, worker counts and commuter estimates. The captures below show
+the parking and trip pass before the employee and café appointments.
+
+**South Point · A predawn arrival** · Jan 2 2027, 04:56:00 PST · 3.75× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-point-early.webp"><img src="gallery/life-point-early.gif" alt="Watch the pale roof near the center turn around the end of the row. The driver slows before turning into a single open space."></picture>
+
+Watch the pale roof near the center turn around the end of the row. The driver slows before turning into a single open space.
+
+[Still](gallery/life-point-early.webp) · [Loop](gallery/life-point-early.gif) · Camera `6428 4736` · UTC ms `1798894560187`
+
+**South Point · Backing out** · Jan 2 2027, 12:51:26 PST · 5× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-point-reverse.webp"><img src="gallery/life-point-reverse.gif" alt="The same car backs out after lunch. Watch for the short pause before it drives away along the aisle."></picture>
+
+The same car backs out after lunch. Watch for the short pause before it drives away along the aisle.
+
+[Still](gallery/life-point-reverse.webp) · [Loop](gallery/life-point-reverse.gif) · Camera `6428 4736` · UTC ms `1798923086250`
+
+<details>
+<summary>Ten hours of parking in three neighborhoods</summary>
+
+**Gold Coast · From midnight to morning** · Dec 29 2026, 00:00:00 PST · 3000× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-gold-coast.webp"><img src="gallery/life-gold-coast.gif" alt="Five minutes pass per frame. Look for small changes in the short rows above the casino. The exposed garage roof fills more slowly than the surface lots."></picture>
+
+Five minutes pass per frame. Look for small changes in the short rows above the casino. The exposed garage roof fills more slowly than the surface lots.
+
+[Still](gallery/life-gold-coast.webp) · [Loop](gallery/life-gold-coast.gif) · Camera `0 0` · UTC ms `1798531200000`
+
+**South Point · The morning shift** · Dec 29 2026, 00:00:00 PST · 3000× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-point-lots.webp"><img src="gallery/life-point-lots.gif" alt="Watch ten hours in twelve seconds. The rows near the doors stay busy while the outside edges thin out. The roof shows only the uppermost parking level."></picture>
+
+Watch ten hours in twelve seconds. The rows near the doors stay busy while the outside edges thin out. The roof shows only the uppermost parking level.
+
+[Still](gallery/life-point-lots.webp) · [Loop](gallery/life-point-lots.gif) · Camera `6400 4736` · UTC ms `1798531200000`
+
+**Excalibur · A night on the Strip** · Dec 29 2026, 00:00:00 PST · 3000× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-strip-lots.webp"><img src="gallery/life-strip-lots.gif" alt="Follow the outdoor rows as shifts change and daylight reaches the lot. These five-minute samples show estimated occupancy across ten hours."></picture>
+
+Follow the outdoor rows as shifts change and daylight reaches the lot. These five-minute samples show estimated occupancy across ten hours.
+
+[Still](gallery/life-strip-lots.webp) · [Loop](gallery/life-strip-lots.gif) · Camera `1480 910` · UTC ms `1798531200000`
+
+</details>
+
+<details>
+<summary>A fare from Park MGM to Bellagio</summary>
+
+**Park MGM · Boarding a cab** · Jan 1 2027, 10:06:55 PST · 5× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-park-board.webp"><img src="gallery/life-park-board.gif" alt="A waiting passenger steps up to the cab near the center of the frame. The next clip picks up this fare at the other hotel."></picture>
+
+A waiting passenger steps up to the cab near the center of the frame. The next clip picks up this fare at the other hotel.
+
+[Still](gallery/life-park-board.webp) · [Loop](gallery/life-park-board.gif) · Camera `0 0` · UTC ms `1798826815406`
+
+**Bellagio · The same fare arrives** · Jan 1 2027, 10:16:10 PST · 10× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-bellagio-in.webp"><img src="gallery/life-bellagio-in.gif" alt="Follow the cab approaching the canopy just left of center. A guest steps out as the taxi comes to a stop. The intervening road segment is off camera."></picture>
+
+Follow the cab approaching the canopy just left of center. A guest steps out as the taxi comes to a stop. The intervening road segment is off camera.
+
+[Still](gallery/life-bellagio-in.webp) · [Loop](gallery/life-bellagio-in.gif) · Camera `0 0` · UTC ms `1798827370906`
+
+**Bellagio · An evening drop-off** · Jan 1 2027, 20:22:07 PST · 10× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-bellagio-night.webp"><img src="gallery/life-bellagio-night.gif" alt="A different fare reaches the same entrance after dark. Follow the headlights on the driveway and the passenger walking away."></picture>
+
+A different fare reaches the same entrance after dark. Follow the headlights on the driveway and the passenger walking away.
+
+[Still](gallery/life-bellagio-night.webp) · [Loop](gallery/life-bellagio-night.gif) · Camera `0 0` · UTC ms `1798863727133`
+
+</details>
+
+<details>
+<summary>A crossing at Paris</summary>
+
+**Paris · Yielding at checkout** · Dec 28 2026, 10:24:05 PST · 15× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-paris-checkout.webp"><img src="gallery/life-paris-checkout.gif" alt="At the crossing just right of center, the driver waits while a pedestrian comes down the stairs. Later the driver picks someone up under cover and continues to the Rio."></picture>
+
+At the crossing just right of center, the driver waits while a pedestrian comes down the stairs. Later the driver picks someone up under cover and continues to the Rio.
+
+[Still](gallery/life-paris-checkout.webp) · [Loop](gallery/life-paris-checkout.gif) · Camera `0 0` · UTC ms `1798482245532`
+
+</details>
+
+<details>
+<summary>The ARIA delivery</summary>
+
 **ARIA · Arriving with parcels** · Jan 5 2027, 15:13:22 PST · 4.8× time
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-aria-in.webp"><img src="gallery/life-aria-in.gif" alt="Watch Frank Sinatra Drive near the center. A panel van brakes, waits at the signal and turns toward the underground loading area."></picture>
@@ -26,6 +120,8 @@ Watch Frank Sinatra Drive near the center. A panel van brakes, waits at the sign
 The same van emerges, holds at the signal, then joins the road. Time spent inside is an estimate.
 
 [Still](gallery/life-aria-out.webp) · [Loop](gallery/life-aria-out.gif) · Camera `0 70` · UTC ms `1799191895002`
+
+</details>
 
 <details>
 <summary>Park MGM by day and night</summary>
@@ -70,7 +166,7 @@ The same pair walks away from the mall after their stay. This cut starts partway
 </details>
 
 <details>
-<summary>To the Strip and home on the 202</summary>
+<summary>Route 202 and the walk to work</summary>
 
 **Route 202 · Morning** · Dec 28 2026, 08:39:51 PST · 1.25× time
 
@@ -88,10 +184,26 @@ The same modeled rider gets off a westbound bus at the Rio side after a day near
 
 [Still](gallery/life-flamingo-back.webp) · [Loop](gallery/life-flamingo-back.gif) · Camera `0 0` · UTC ms `1798505644000`
 
+**Via Bellagio · Starting a shift** · Dec 28 2026, 06:39:59 PST · 13.6× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-via-in.webp"><img src="gallery/life-via-in.gif" alt="Follow the single i from the Flamingo Road stop toward the bridge. The rider goes out of sight while in the lift and inside the building."></picture>
+
+Follow the single i from the Flamingo Road stop toward the bridge. The rider goes out of sight while in the lift and inside the building.
+
+[Still](gallery/life-via-in.webp) · [Loop](gallery/life-via-in.gif) · Camera `0 0` · UTC ms `1798468799500`
+
+**Via Bellagio · Catching the bus home** · Dec 28 2026, 13:31:59 PST · 8.2× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-via-out.webp"><img src="gallery/life-via-out.gif" alt="The same worker leaves through the opposite door and crosses back to the westbound 202."></picture>
+
+The same worker leaves through the opposite door and crosses back to the westbound 202.
+
+[Still](gallery/life-via-out.webp) · [Loop](gallery/life-via-out.gif) · Camera `0 0` · UTC ms `1798493519500`
+
 </details>
 
 <details>
-<summary>Two visits to the Rio</summary>
+<summary>Rio errands and a stop at Hughes Center</summary>
 
 **Rio · Dropping off a parcel** · Dec 28 2026, 09:22:59 PST · 10× time
 
@@ -108,6 +220,22 @@ The car turns into the center aisle and enters a space. A single walker continue
 The same car returns more than three hours later. This time it parks in another space and the visitor takes the longer path.
 
 [Still](gallery/life-rio-collect.webp) · [Loop](gallery/life-rio-collect.gif) · Camera `0 0` · UTC ms `1798491234355`
+
+**Hughes Center · Lunch between errands** · Dec 28 2026, 11:04:29 PST · 8.6× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-hughes-in.webp"><img src="gallery/life-hughes-in.gif" alt="After the Rio drop-off, watch the turn to the right of center. The driver slows at a crossing before parking."></picture>
+
+After the Rio drop-off, watch the turn to the right of center. The driver slows at a crossing before parking.
+
+[Still](gallery/life-hughes-in.webp) · [Loop](gallery/life-hughes-in.gif) · Camera `0 0` · UTC ms `1798484669418`
+
+**Hughes Center · Leaving lunch** · Dec 28 2026, 11:12:23 PST · 9× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-hughes-out.webp"><img src="gallery/life-hughes-out.gif" alt="The same car backs out and returns to East Flamingo before its afternoon collection at the Rio."></picture>
+
+The same car backs out and returns to East Flamingo before its afternoon collection at the Rio.
+
+[Still](gallery/life-hughes-out.webp) · [Loop](gallery/life-hughes-out.gif) · Camera `0 0` · UTC ms `1798485143900`
 
 </details>
 
@@ -140,10 +268,37 @@ The visitor leaves in the same car after the park visit. The return leg follows 
 
 </details>
 
-## Breakfast at South Point
+<details>
+<summary>Groceries in Silverado Ranch</summary>
+
+**Silverado Ranch · Getting groceries** · Jan 15 2027, 12:50:33 PST · 10× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-market-in.webp"><img src="gallery/life-market-in.gif" alt="Follow the car from the right side to a stall. The driver walks toward the shop after parking."></picture>
+
+Follow the car from the right side to a stall. The driver walks toward the shop after parking.
+
+[Still](gallery/life-market-in.webp) · [Loop](gallery/life-market-in.gif) · Camera `7100 3690` · UTC ms `1800046233400`
+
+**Silverado Ranch · A later visit** · Jan 22 2027, 18:55:22 PST · 10× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-market-out.webp"><img src="gallery/life-market-out.gif" alt="A week later, watch the small headlights. The driver reverses out and waits at a crossing before heading north."></picture>
+
+A week later, watch the small headlights. The driver reverses out and waits at a crossing before heading north.
+
+[Still](gallery/life-market-out.webp) · [Loop](gallery/life-market-out.gif) · Camera `7100 3690` · UTC ms `1800672922646`
+
+</details>
 
 <details>
-<summary>Watch the two diners arrive and return to their car</summary>
+<summary>The road to breakfast at South Point</summary>
+
+**South Point · The approach** · Dec 28 2026, 07:10:29 PST · 5.7× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-drive-to-breakfast.webp"><img src="gallery/life-drive-to-breakfast.gif" alt="Follow the moving roof near the center through the turn from the boulevard into the hotel grounds."></picture>
+
+Follow the moving roof near the center through the turn from the boulevard into the hotel grounds.
+
+[Still](gallery/life-drive-to-breakfast.webp) · [Loop](gallery/life-drive-to-breakfast.gif) · Camera `6428 4736` · UTC ms `1798470629500`
 
 **South Point · Breakfast** · Dec 28 2026, 07:11:34 PST · 9.5× time
 
@@ -160,6 +315,14 @@ The arriving car pulls into a stall near the center. The pair walk toward the do
 The pair return to the same stall. Watch the parked car reverse out and clear the aisle.
 
 [Still](gallery/life-meal-return.webp) · [Loop](gallery/life-meal-return.gif) · Camera `6429 4735` · UTC ms `1798473630000`
+
+**South Point · Returning to the boulevard** · Dec 28 2026, 08:02:42 PST · 5.4× time
+
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="gallery/life-drive-from-breakfast.webp"><img src="gallery/life-drive-from-breakfast.gif" alt="Watch the car clear the driveway, leave the hotel and head south toward Le Baron."></picture>
+
+Watch the car clear the driveway, leave the hotel and head south toward Le Baron.
+
+[Still](gallery/life-drive-from-breakfast.webp) · [Loop](gallery/life-drive-from-breakfast.gif) · Camera `6428 4736` · UTC ms `1798473762500`
 
 </details>
 
@@ -267,11 +430,11 @@ using identical registered materials. The public gallery is a separate run.
 
 ## Next checks
 
-Follow the rider between the bus door and the workplace, test the whole
-drive to breakfast, and improve visibility at intermediate widths without
-turning pedestrians into lamps. Then sample more ordinary blocks, deliveries
-and construction around the central Strip. Keep the North Strip artwork,
-Wynn signs and building inspection controls in their separate workstream.
+The next pass should link carpool and hired passengers with visible
+drivers, extend the Rio route home and test the street-to-door walks.
+Keep North Strip artwork, Wynn signs and building inspection controls
+in their separate workstream. Rerun the full Mac and Linux suites after
+the CES paint assertion correction before promoting a desktop build.
 
 The same checks apply to the Vegas–Los Angeles journey through Jean,
 Primm, Baker, Barstow, Victorville and Cajon, and to future regions. Retain
