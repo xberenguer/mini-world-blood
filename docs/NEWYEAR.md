@@ -4,13 +4,18 @@
 
 [Open the New Year replay](https://xberenguer.github.io/mini-world-blood/#view=1798790456600,-1540,-3212) · [Full view](https://xberenguer.github.io/mini-world-blood/gallery/plaza-view.webp?v=vegas1) · Follow the launch above the roof just after midnight.
 
-The scene starts on **January 1, 2027 at 00:00 Pacific** (08:00 UTC). The dial replays the preceding 24 hours. Use the fixed-time checks below to inspect the scene outside that interval. From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
+The two scheduled shows start on **January 1, 2027 at 00:00 Pacific** (08:00 UTC). The dial replays the preceding 24 hours. Use the fixed-time checks below to inspect the scene outside that interval. From the Strip centre, move east for MGM Grand. A little north of the original map, `north_pan(-730,-1420)` frames the three northern launches. Downtown, `north_pan(-1540,-3212)` includes the Plaza and Fremont canopy. The northern sites require [the registered map](NORTH.md). The original central view works without a map cache.
 
 ## What was announced
 
 The [LVCVA announcement of December 17, 2026](https://press.lvcva.com/news-releases/countdown-to-2027-las-vegas-delivers-skyline-fireworks-and-star-studded-stages-this-new-years-eve/s/7b810432-c3b2-41dd-8f7c-ef05846533ad) lists nine Strip resorts for a midnight launch. The [December 21 guide](https://www.visitlasvegas.com/experience/post/cue-the-fireworks/) specifies eight minutes, blue and silver colours and several ring effects. The original scene already includes Treasure Island, The Venetian, Caesars Palace, Planet Hollywood and ARIA. This extension adds the other four.
 
-The [Plaza’s 2027 celebration page](https://www.plazahotelcasino.com/entertainment/new-years-eve/) separately confirms a downtown show at midnight. It gives no exact duration or firing position. The simulation uses eight illustrative phrases over the **first 64 seconds** and a warmer palette. The Plaza timing is independent of the Strip finale. Ten to fourteen white-tipped stars leave gold and red trails up to 936 ms long. Wider spacing keeps the burst legible against the downtown streetlights.
+The [Plaza’s 2027 celebration page](https://www.plazahotelcasino.com/entertainment/new-years-eve/) confirms a separate midnight launch downtown. The [December 31 Las Vegas Sun report](https://lasvegassun.com/news/2026/dec/31/what-to-expect-on-the-strip-and-downtown-for-las-v/) gives **eight minutes and more than 1,100 shells**. Both displays last until 00:08 Pacific. In the simulation 120 leading bursts and 1,043 smaller launches give the Plaza its own rhythm, with warm trails against the streetlights. Between the larger rings on the Strip, smaller blue and silver stars follow overlapping arcs. Launch order, palette variations, firing times, heights and counts are interpretations. There is no live firing feed.
+
+### Before midnight
+
+A local observation placed scattered fireworks over the Strip and downtown about 10–15 minutes before midnight. The replay starts small isolated bursts at 23:45 Pacific on December 31, 2026. Their approximate sky positions and cadence do not identify individual rooftops or ground launch sites. Early light ends before the synchronized shows. The same time and world position drive each arc at normal and wide zoom. Earlier and later years stay unchanged. No repeat rooftop show has been confirmed after 00:08.
+
 
 All five additions use the selected instant, beginning at Unix millisecond `1798790400000`. They never repeat on another day or in another year. The Strip stops at 00:08:00 PST. Lift paths, effects, smoke, timing within each eight-second phrase, and final colours are illustrative. The simulation has no live firing data or cancellation feed.
 
@@ -32,7 +37,7 @@ The northern positions were checked against the visible owner at all four map su
 
 The [City’s December notice](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/43379b1) sets the Fremont closures from 17:00 on December 31 until 04:00 on January 1. It specifies a portion of the east lane on Main. The [ticketed Fremont event](https://fremontstreetexperience.com/countdown-under-the-canopy/) opens at 19:00. Its existing [canopy spectators](NORTHWALK.md) are separate from the people who stop for fireworks near the Plaza.
 
-Two pairs use the west [Main Street footway](https://www.openstreetmap.org/way/1433849879). They start arriving from the north about three minutes before midnight, watch the Plaza show, then continue south in stages. The first pair leaves soon after the modelled finale. The second lingers about a minute. All four symbols clear the path by 00:02:38 PST. These are illustrative passersby, with expanded spacing for legibility. The timing, group sizes and 1.24 m/s walking pace are estimates. They stay on the sidewalk. The Plaza also describes a Main Street viewing area closed to vehicles during its show. It gives no separate start or end time for traffic control.
+Two pairs use the west [Main Street footway](https://www.openstreetmap.org/way/1433849879). They start arriving from the north about three minutes before midnight, watch the Plaza show, then continue south in stages. The first pair leaves soon after the modelled finale. The second lingers about a minute. All four symbols clear the path by 00:09:34 PST. These are illustrative passersby, with expanded spacing for legibility. The timing, group sizes and 1.24 m/s walking pace are estimates. They stay on the sidewalk. The Plaza also describes a Main Street viewing area closed to vehicles during its show. It gives no separate start or end time for traffic control.
 
 Follow stations 25 through 61 m from the northern end of the mapped way, 0.20 m toward the buildings from the centre of the footway. At 2.5 cm steps, all 1,441 sampled positions fell on paving or curb. Each full four-by-five-dot pedestrian symbol cleared all elevated surfaces and the path stayed at least 6.9 m from the nearest mapped vehicle centreline. A sweep of 204,120 Main Street lane positions across normal and diverted traffic, four camera alignments and six vehicle types kept every body clear of the entire pedestrian symbol. The nearest simulated northbound lane centre was 18.9 m away. Southbound headlights can illuminate the sidewalk. If the Plaza fails map registration, the group stays hidden.
 
@@ -77,7 +82,7 @@ The updated release with the shared Linux GL layer at `8701e23` passed 618 macOS
 
 ## Next checks
 
-Revisit timing if the Plaza publishes a duration, and recheck rooftop visibility after a new survey. Keep any future year’s dates and participating venues separate.
+Check the modeled cadence against timed recordings when available and recheck rooftop visibility after a new survey. Keep any future year’s dates and participating venues separate.
 
 
 ### I-15 traffic in the same frame

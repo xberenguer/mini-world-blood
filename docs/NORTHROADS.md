@@ -53,7 +53,7 @@ During preparation, check the exposed centres of all lanes and access curves aga
 
 The [city notice](https://content.govdelivery.com/accounts/NVLASVEGAS/bulletins/43379b1) and [closure map](https://content.govdelivery.com/attachments/fancy_images/NVLASVEGAS/2026/11/14774039/7266980/fsenye_crop.png) apply from 17:00 through the 04:00 reopening, Pacific time. Casino Center closes from Carson to Ogden. Fourth closes at Fremont. The short closure on Main affects the east lane. The model shows amber markers and turns at open approaches. Turns and the brief clearing fades are illustrative. The ten curves had 1,807 exposed quarter-metre samples on pavement and 433 concealed behind buildings.
 
-The [Plaza](https://www.plazahotelcasino.com/entertainment/new-years-eve/) also identifies a viewing area on Main Street closed to vehicles during its midnight show. It does not publish separate traffic-control times. In the simulation, remaining through traffic waits at Carson and Ogden from 23:57 so the block can clear before midnight. It resumes on green after the estimated 64-second show. That extra hold and the car routes are estimates. The scene has no police control feed or event cancellation feed.
+The [Plaza](https://www.plazahotelcasino.com/entertainment/new-years-eve/) also identifies a viewing area on Main Street closed to vehicles during its midnight show. It does not publish separate traffic-control times. In the simulation, remaining through traffic waits at Carson and Ogden from 23:57 so the block can clear before midnight. It resumes on green after the scheduled eight-minute show at 00:08. That extra hold and the car routes are estimates. The scene has no police control feed or event cancellation feed.
 
 ## Checks
 

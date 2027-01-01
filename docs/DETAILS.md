@@ -150,7 +150,7 @@ Times are local to Las Vegas. **Scheduled** marks published dates or hours, **Re
 - [Jackpot at the Llama Lot](FESTIVAL.md) · **Scheduled** — Dec 26–27, 2026, early entry at 16:30 and eight outdoor sets each night from 17:00 to 01:00.
 - [Llama Lot changeovers](../src/festival.blood) · **Scheduled** — On Dec 27, 2026 the 17:22 handoff runs straight through, then the stage pauses from 23:35 to 23:45 before the final set.
 - [Festival access](FESTIVAL.md) · **Scheduled** — Barricades mark restricted blocks from Dec 26, 2026 at 04:00 until Dec 28 at 15:00. Pickups use three nearby streets.
-- [Plaza New Year’s Eve](NEWYEAR.md) · **Scheduled** — At midnight Jan 1, 2027, two pairs pause for the downtown fireworks. The 64-second sequence is modeled.
+- [Plaza New Year’s Eve](NEWYEAR.md) · **Scheduled** — At midnight Jan 1, 2027, two pairs pause for the downtown fireworks. The eight-minute sequence is modeled. Scattered earlier bursts are approximate.
 - [Symphony Park](SYMPHONY.md) · **Scheduled** — 134 selected starts on 93 dates from Dec 12, 2026 to Jun 23, 2027 bring separate audiences to three stages.
 - [Reynolds Hall](SYMPHONY.md#reynolds-hall) · **Scheduled** — The Dec 12–27, 2026 ballet run has 16 performances. Weekend matinees and evening shows bring distinct garage arrivals.
 - [Troesh Studio Theater](SYMPHONY.md#troesh-studio-theater) · **Scheduled** — Family shows start at 10:00 and 13:00 on Feb 6 and Mar 6, 2027. Dance Lab runs May 5–8.
