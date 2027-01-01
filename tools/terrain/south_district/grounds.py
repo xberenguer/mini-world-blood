@@ -119,6 +119,7 @@ def classify(grid, field, buildings):
         return out
     kind, _rise, plan, facet = np.moveaxis(out, -1, 0)
     if grid.name == "silver":
+        roads = blocked.copy()
         precinct = ((e < -128) & (e > -935) & (n > -390) & (n < 222)) | (
             (e >= -934) & (e <= -400) & (n > 238) & (n < 562)
         )
@@ -247,5 +248,9 @@ def classify(grid, field, buildings):
         frontage.east_strip(grid, out, blocked, buildings)
     aprons.fill(grid, out, blocked, buildings)
     out[(blocked & (kind != RETAIN)) | buildings] = 0
+    if grid.name == "silver":
+        from . import village
+
+        village.finish(grid, out, field, roads, buildings)
     uprights(grid, out)
     return out

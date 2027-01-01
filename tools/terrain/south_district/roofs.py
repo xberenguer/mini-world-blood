@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy import ndimage as nd
 
+from . import podium
 from .grid import world
 
 # Material families shared with districtmaterials.blood. Separate the
@@ -14,8 +15,12 @@ STORE, BERKLEY, SILVER_DECK, HYATT, HANGAR, TERMINAL, HOTEL, SHED = range(24, 32
 RETAIL, TANK, RESIDENTIAL, CANOPY, LODGE, SERVICE, CLUB, BRIDGE = range(32, 40)
 VACANT = 40
 T1, ABC, DELTA, T3, GARAGE1, GARAGE3, TOWER, FREIGHT, DOME = range(41, 50)
+# These eight outlines have man_made=storage_tank, without building tags.
+# The north service yard is just outside the mapped aerodrome polygon.
+T1_TANKS = (172577641, 172577643, 172577649, 172577650, 172577653, 172577658, 172577659, 172577662)
 OASIS = 51
 FAMILY = {
+    **dict.fromkeys(T1_TANKS, TANK),
     543168097: T1,
     18544876: ABC,
     543168103: ABC,
@@ -256,6 +261,8 @@ def materials(kind, heights, c, edge, e, n):
             m[:] = 0
     elif kind in (GARAGE, SILVER_DECK):
         m[:] = 9
+    elif kind == PODIUM:
+        podium.finish(m, e, n)
     elif kind in (BAY, W):
         # The oblique NAIP view includes facade pixels here. Discard them.
         m[heights >= (143 if kind == BAY else 149.5)] = 2

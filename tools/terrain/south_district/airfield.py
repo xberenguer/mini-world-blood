@@ -24,11 +24,15 @@ def buildings(ways):
     coverage = sh.union_all([site, LANDSIDE])
     result = {}
     for key, (tags, shape) in ways.items():
-        if ("building" not in tags and key != 372750541) or shape.area < 43:
+        if (
+            "building" not in tags and key != 372750541 and key not in roofs.T1_TANKS
+        ) or shape.area < 43:
             continue
         p = shape.centroid
         # Retain the separate construction and west apron treatments.
-        if (p.x <= 665900 and p.y >= 3994620) or not coverage.intersects(shape):
+        if (p.x <= 665900 and p.y >= 3994620) or (
+            key not in roofs.T1_TANKS and not coverage.intersects(shape)
+        ):
             continue
         if (
             not LIMIT.contains(shape)
