@@ -14,6 +14,7 @@ la_only=0
 la_ground=0
 la_arrivals=0
 atlas_only=0
+album_la=0
 primary_only=0
 primary_compare=0
 eclipse_only=0
@@ -130,6 +131,10 @@ if [[ $mode == render && $# == 5 && $2 == --atlas-ten ]]; then
     atlas_only=1
     ten_sections=$(cd -- "$4" && pwd -P)
     set -- render "$3" "$5"
+elif [[ $mode == render && $# == 4 && $2 == --readme-la ]]; then
+    atlas_only=1
+    album_la=1
+    set -- render "$3" "$4"
 elif [[ $mode == render && $# == 4 && $2 == --atlas ]]; then
     atlas_only=1
     set -- render "$3" "$4"
@@ -182,7 +187,7 @@ elif [[ ( $mode == render || $mode == site ) && $# == 3 ]]; then
     out="$parent/$(basename -- "$3")"
     mkdir -- "$out"
 elif [[ $mode != check || $# -gt 1 ]]; then
-    echo 'Usage: tools/gallery.sh check [--readme|--life|--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render [--readme|--life|--fremont] MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-arrivals|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
+    echo 'Usage: tools/gallery.sh check [--readme|--life|--atlas|--mojave|--eclipse|--earth-detail|--barcelona|--devore] | tools/gallery.sh render [--readme|--readme-la|--life|--fremont] MAPS NEW_DIRECTORY | tools/gallery.sh render --atlas-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --barcelona MAPS NEW_DIRECTORY | tools/gallery.sh survey MAPS | tools/gallery.sh render --mojave BASE MJR1 MJR2 NEW_DIRECTORY | tools/gallery.sh render --mojave-ground BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-middle BASE MJR2 MJM1 NEW_DIRECTORY | tools/gallery.sh render --mojave-fine BASE MJR2 MJM1 MJF1 NEW_DIRECTORY | tools/gallery.sh render --mojave-wide BASE MJR2 MATERIALS NEW_DIRECTORY | tools/gallery.sh render --mojave-ten MAPS SECTIONS NEW_DIRECTORY | tools/gallery.sh render --mojave-paths BASE NETWORK NEW_DIRECTORY | tools/gallery.sh render [--la|--la-arrivals|--la-ground|--atlas|--vegas-primary|--vegas-primary-compare|--eclipse|--earth-detail|--drive|--devore|--weather|--vegas-weather] MAPS NEW_DIRECTORY | tools/gallery.sh render (--vegas-gauge|--vegas-valley) SITE NUMBERS NEW_DIRECTORY | tools/gallery.sh site|regional SITE NEW_DIRECTORY' >&2
     exit 2
 fi
 work=$(mktemp -d)
@@ -420,6 +425,9 @@ for name, size, digest in (*SURVEY[:2], STREETS, *SURVEY[3:5], HOMES, *SUPPLEMEN
             copy_checked(src, size, digest, out)
 PYPRIMARY
     capture=--primary
+elif (( album_la )) && [[ $mode == render ]]; then
+    python3 -IBS "$root/tools/desktop_la.py" "$maps"
+    capture=--atlas
 elif (( atlas_only )) && [[ $mode == render ]]; then
     # No private plates, local weather, device input or cached city tiles.
     python3 -BS - "$root/web" "$maps" <<'PYATLAS'
@@ -709,10 +717,12 @@ elif (( primary_only )); then
 elif (( atlas_only )); then
     if [[ $mode == check ]]; then
         cp "$root/tools/atlas-shots.txt" shots
+    elif (( album_la )); then
+        grep '^atlas-la-' "$root/tools/atlas-shots.txt" > shots
     elif [[ -n $ten_sections ]]; then
         grep '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
     else
-        grep -v '^atlas-terrain-' "$root/tools/atlas-shots.txt" > shots
+        grep -Ev '^atlas-(terrain|la)-' "$root/tools/atlas-shots.txt" > shots
     fi
 elif (( gauge )); then
     cp "$root/tools/vegas-gauge-shots.txt" shots
@@ -873,6 +883,11 @@ while read -r name ms x y col row cols rows frames step fps poster zoom; do
                 echo "Mismatched terrain cameras at $name" >&2
                 exit 1
             fi
+        fi
+        # A desktop LA still must be reachable without city inspection.
+        if [[ $name == atlas-la-* ]]; then
+            [[ $col == 0 && $row == 1 && $cols == 512 && $rows == 236 && $frames == 1 && $step == 0 ]]
+            [[ $zoom =~ ^[0-9]+$ && $zoom -ge 3007 && $zoom -le 15600000 ]]
         fi
         # Replay time at a fixed LAX camera. Other atlas rows vary altitude.
         if [[ $name == atlas-lax-* ]]; then capture=--atlas-time
