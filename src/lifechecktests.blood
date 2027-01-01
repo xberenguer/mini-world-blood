@@ -1,0 +1,184 @@
+namespace projector
+
+test "Daily taxi receipts include each local slot and only the active curb visit" {
+    let (_,spring,_)=life_taxis(1805011200000)
+    let (_,fall,_)=life_taxis(1825570800000)
+    assert spring==276 && fall==300
+    let (jobs,normal,active)=life_taxis(1798833740625)
+    assert normal==288 && jobs>0 && jobs<normal
+    assert active.fare.service==561
+    let (_,_,gone)=life_taxis(active.release)
+    let (_,_,before)=life_taxis(active.enter-1)
+    assert gone.car==0 && before.car==0
+}
+
+test "Everyday Rio reservations cover complete movements and preserve the same booking on return" {
+    let b=StripDiary{}
+    let monday=1798488000000i64
+    strip_plan(mut b,life_day(monday,vegas_date(monday)))
+    assert b.requests==32 && b.blocked==1 && b.visits.len()==31
+    let a=b.visits[4]
+    let c=b.visits[5]
+    assert a.reason==.Counter && c.reason==.Collect && a.trip.person==c.trip.person
+    assert a.trip.car==c.trip.car && a.trip.home==c.trip.home && a.trip.home!=0
+    assert a.trip.request.back<c.trip.request.leave && c.party.paint==a.party.paint
+    assert a.party.bay==5 && c.party.bay==12
+    let p=a.party
+    assert strip_motor_phase(a,p.arrive-1).stage==.Away
+    assert strip_motor_phase(a,p.arrive+7400).stage==.Enter
+    assert strip_motor_phase(a,p.park).stage==.Parked
+    assert strip_motor_phase(a,p.walk_out).power==0
+    assert strip_motor_phase(a,p.leave+1900).stage==.Reverse
+    assert strip_motor_phase(a,p.release-500).stage==.Waiting
+    assert strip_motor_phase(a,p.release+1500).stage==.Depart
+    assert strip_motor_phase(a,p.release+31000).stage==.Away
+    let inwards=companion(strip_foot_phase(p,p.walk_in+15500),0)
+    let outwards=companion(strip_foot_phase(p,p.walk_out+15500),0)
+    assert inwards.tag==a.trip.person && outwards.tag==inwards.tag
+    assert inwards.progress<0.5 && outwards.progress>0.5
+    let then=b.day
+    strip_plan(mut b,then+200)
+    strip_plan(mut b,then)
+    assert b.visits[4]==a && b.visits[5]==c
+    assert !strip_lot([])
+}
+
+test "Everyday one car stays reserved across work, quiet time at home and Silverado" {
+    let now=1799274400000i64
+    let b=StripDiary{}
+    strip_plan(mut b,life_day(now,vegas_date(now)))
+    let h=household(RANCH_FAMILY)
+    let work=b.visits[0]
+    let path=ranch_visit(b,1799284522000)
+    let q=path.trip.request
+    assert work.trip.person==path.trip.person && work.trip.car==path.trip.car
+    assert path.trip.person==household_person(h,0) && path.trip.car==household_car(h,0)
+    assert work.trip.request.back==1799274199081 && q.leave==1799284453000
+    assert work.party.paint==life_paint(path.trip.car)
+    let pair=[work.trip,path.trip]
+    for stamp in [work.trip.request.arrive,q.leave+25000,q.arrive+300000,q.exit] {
+        let home=household_at(h,pair,stamp)
+        assert (home.people&1)==0 && (home.cars&1)==0
+    }
+    for stamp in [work.trip.request.back,now,q.back] {
+        let home=household_at(h,pair,stamp)
+        assert (home.people&1)==1 && (home.cars&1)==1
+        assert ranch_visit(b,stamp).trip.car==0
+    }
+    assert ranch_pose(path,q.leave-1).fade==0
+    assert ranch_pose(path,q.arrive).parked && ranch_pose(path,q.exit-1).parked
+    assert ranch_pose(path,q.exit+3500).reverse && ranch_pose(path,q.back).fade==0
+    assert ranch_foot(path,path.walk_in+17000,0).tag==work.trip.person
+    assert ranch_foot(path,path.walk_in+157000,0).power==0
+    assert ranch_foot(path,path.walk_out+17000,0).tag==work.trip.person
+    let silent=1798557094000i64
+    strip_plan(mut b,life_day(silent,vegas_date(silent)))
+    assert b.ranch.len()==0 && point_meal(vegas_date(silent)).trip.car==0
+}
+
+test "Everyday a real pair of dated 202 services retains one modeled passenger at all four stops" {
+    let monday=1798488000000i64
+    let b=StripDiary{}
+    strip_plan(mut b,life_day(monday,vegas_date(monday)))
+    assert b.riders.len()==4
+    let r=b.riders[0]
+    let person=r.trip.person
+    assert person!=0 && r.trip.mode==.Other && r.trip.car==0
+    assert r.outward.template==358046040 && r.inward.template==358046148
+    assert strip_fare(b,1798468467000,false,false)==person
+    assert strip_fare(b,1798468800000,false,true)==person
+    assert strip_fare(b,1798493640000,true,true)==person
+    assert strip_fare(b,1798493929000,true,false)==person
+    assert strip_fare(b,1798493929001,true,false)==0
+    for west in [false,true] {
+        let stop=curb202_stop(west,!west)
+        let before=strip_alight(-5000,Pan{},stop,person)
+        let step=strip_alight(-3150,Pan{},stop,person)
+        let clear=strip_alight(1400,Pan{},stop,person)
+        assert before.power==0 && step.power>0 && step.shade==terminal_jacket(person)
+        assert step.x!=clear.x || step.y!=clear.y
+        assert strip_alight(5000,Pan{},stop,person).power==0
+        assert strip_alight(1100,Pan{},stop,0).power==0
+    }
+    let begin=b.day-2
+    for d in begin..begin+16 {
+        strip_plan(mut b,d)
+        if b.origin<1798358400000 || b.origin>=1799395200000 {assert b.riders.len()==0}
+        for pair in b.riders {
+            assert pair.outward.alight<pair.inward.board-40*60000
+            for west in [false,true] {
+                let leg=if west {pair.inward} else {pair.outward}
+                let central=if west {leg.board} else {leg.alight}
+                let rio=if west {leg.alight} else {leg.board}
+                assert leg.board<leg.alight && strip_boarder(leg.board,west)
+                let trip=rtc202_leg(rio,west)
+                assert trip.trip==leg.template && trip.service_start==leg.service
+                assert rtc202_strip_leg(central,west)==trip
+                assert curb202_age(rio,west)==0 && strip202_age(central,west)==0
+                assert !nye_west_order(central)
+            }
+        }
+    }
+}
+
+test "Everyday calendar respects Pacific daylight changes, event handoff, capacity and closures" {
+    let b=StripDiary{}
+    let links=0i32
+    let drops=0i32
+    let trips=0i32
+    let empty=0i32
+    let delayed=0i32
+    let first=vegas_january(2026)+359
+    strip_plan(mut b,first-1)
+    assert b.visits.len()+b.riders.len()+b.ranch.len()==0
+    for d in first..vegas_january(2028) {
+        strip_plan(mut b,d)
+        let noon=vegas_date(b.origin+43200000)
+        assert noon.hour==12 && life_day(b.origin+43200000,noon)==d
+        assert b.requests==b.closed+b.blocked+b.visits.len().to_i32()
+        for i in 0u64..b.visits.len() {
+            let v=b.visits[i]
+            let p=v.party
+            let r=v.trip.request
+            assert p.arrive>=5*3600000 && p.release+31000<=b.cut
+            assert p.park<p.walk_in && p.walk_in+strip_on_foot(p)<p.walk_out
+            assert p.walk_out+strip_on_foot(p)<p.leave
+            assert r.arrive==b.origin+p.park.to_i64() && r.exit==b.origin+p.leave.to_i64()
+            assert v.trip.car!=0 && v.trip.mode==.Drive && p.people>=1 && p.people<=3
+            assert p.paint==life_paint(v.trip.car)
+            if v.hold>0 {delayed+=1}
+            let collected=false
+            for earlier in b.visits[..i] {
+                assert !strip_conflict(p,earlier.party) && !strip_conflict(earlier.party,p)
+                if earlier.trip.home==v.trip.home {
+                    assert earlier.reason==.Counter && v.reason==.Collect
+                    assert earlier.trip.car==v.trip.car && earlier.trip.request.back<=r.leave
+                    collected=true
+                }
+            }
+            if v.reason==.Collect {assert collected;drops+=1}
+            if v.reason==.Counter || v.reason==.Collect {
+                assert p.arrive>=9*3600000 && p.walk_out<=17*3600000
+                assert noon.weekday!=0 && noon.weekday!=6 && !holiday(noon)
+            }
+            if v.reason==.Meal {assert p.arrive>=7*3600000 && p.walk_out<=14*3600000}
+        }
+        trips+=b.visits.len().to_i32()
+        if b.ranch.len()==0 {empty+=1}
+        let last=0i64
+        for v in b.ranch {
+            let q=v.trip.request
+            assert last<=q.leave && q.back<b.origin+22*3600000
+            assert q.arrive-q.leave==ranch_duration(false,v.wait_in).to_i64()
+            assert q.back-q.exit==ranch_duration(true,v.wait_out).to_i64()
+            if v.center {assert ranch_open(vegas_date(v.walk_in))>0 && ranch_open(vegas_date(v.walk_out))>0}
+            for shift in b.visits {
+                if shift.trip.home!=v.trip.home {continue}
+                assert shift.trip.request.back+22*60000<=q.leave && shift.trip.car==v.trip.car
+                links+=1
+            }
+            last=q.back
+        }
+    }
+    assert trips>8000 && links>65 && empty>80 && drops>100 && delayed>50
+}

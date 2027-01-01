@@ -1,0 +1,122 @@
+namespace projector
+
+// One public curb serves a small sample of unrelated households. No
+// driveway or named resident is asserted. The household register is the
+// same one used at the Rio. The commute outside the two measured ends
+// reserves the car and its occupants but draws no invented street.
+const RANCH_PARK:i32=43
+const RANCH_CENTER:i32=44
+
+@derive(Copy,Eq)
+struct RanchVisit {
+    trip:HouseholdTrip=HouseholdTrip{},center:bool=false,people:i32=0
+    walk_in:i64=0,walk_out:i64=0,wait_in:i32=0,wait_out:i32=0
+}
+
+fn ranch_delay(seed:i32)->i32 {
+    if seed%5<2 {2100+seed/5%6900} else {0}
+}
+
+priv fn ranch_book(mut b:StripDiary,h:Household,want:i64,seed:i32,slot:i32) {
+    let plan=household_plan(h)
+    let leave=want
+    // The first household already has a work reservation on shift
+    // days. Share that ledger, including travel time and a break at home.
+    for v in b.visits {
+        if v.trip.home!=h.home {continue}
+        let old=household_book(mut plan,v.trip.request)
+        if old!=v.trip {return}
+        leave=std.num.max(leave,old.request.back+(22+seed%62).to_i64()*60000)
+    }
+    if b.ranch.len()>0 {
+        let last=b.ranch[b.ranch.len()-1]
+        if leave<last.trip.request.back+240000 {return}
+    }
+    let wi=ranch_delay(auto_seed(b.day.to_i64(),7540+slot))
+    let wo=ranch_delay(auto_seed(b.day.to_i64(),7550+slot))
+    let arrive=leave+ranch_duration(false,wi).to_i64()
+    let first=arrive+14000+(seed%19000).to_i64()
+    let last=first+(30+auto_seed(b.day.to_i64(),7560+slot)%56).to_i64()*60000
+    // A closed community centre cannot admit a visitor. A planned
+    // outdoor walk is an independent purpose, never a substitute trip.
+    let center=seed%10<4
+    if center && (ranch_open(vegas_date(first))==0 || ranch_open(vegas_date(last+100000))==0) {return}
+    let exit=last+ranch_walk_ms(center).to_i64()+23000+(seed/7%18000).to_i64()
+    let back=exit+ranch_duration(true,wo).to_i64()
+    if back>b.origin+21*3600000 {return}
+    let people=if h.members>=2 && seed/13%5<2 {2i32} else {1}
+    let trip=household_book(mut plan,HouseholdRequest{place:if center {RANCH_CENTER} else {RANCH_PARK},
+        companions:if people==2 {2} else {0},leave:leave,arrive:arrive,exit:exit,back:back})
+    if trip.mode!=.Drive {return}
+    b.ranch.push(RanchVisit{trip:trip,center:center,people:people,walk_in:first,walk_out:last,
+        wait_in:wi,wait_out:wo})
+}
+
+fn ranch_plan(mut b:StripDiary,off:bool) {
+    // Distinct morning, midday and after-work households. No forced
+    // rerolls on a quiet day, cancellation or an unavailable building.
+    let day=b.day.to_i64()
+    for slot in 0i32..3 {
+        let roll=auto_seed(day,7500+slot)%100
+        let rate=if off {[45i32,37,42]} else {[22i32,15,56]}
+        if roll>=rate[slot.to_u64()] {continue}
+        let hour=if slot==2 {if off {15i32} else {16}} else if slot==0 {8} else {11}
+        let shift=auto_seed(day,7510+slot)%6000
+        let want=b.origin+(hour*3600+shift).to_i64()*1000
+        let h=if slot==2 {household(RANCH_FAMILY)} else {strip_family(77+slot)}
+        if h.cars>0 {ranch_book(mut b,h,want,auto_seed(day,7520+slot),slot)}
+    }
+}
+
+fn ranch_visit(b:StripDiary,now:i64)->RanchVisit {
+    for v in b.ranch {
+        if now>=v.trip.request.leave && now<v.trip.request.back {return v}
+    }
+    RanchVisit{}
+}
+
+fn ranch_pose(v:RanchVisit,now:i64)->RanchRoute {
+    let q=v.trip.request
+    if v.trip.car==0 || now<q.leave || now>=q.back {return RanchRoute{}}
+    if now>=q.arrive && now<q.exit {return RanchRoute{p:ranch_parked(),fade:256,parked:true}}
+    let back=now>=q.exit
+    let age=(now-(if back {q.exit} else {q.leave})).to_i32()
+    let p=ranch_route(back,age,if back {v.wait_out} else {v.wait_in})
+    // Only the surveyed public stretch has a position. Fade at the
+    // neighbourhood end instead of appearing in the middle of a frame.
+    p.fade=lamp_fade(if back {(q.back-now).to_i32()} else {age},2200)
+    p
+}
+
+fn ranch_trip_walker(v:RanchVisit,now:i64,i:i32)->Walker {
+    if v.trip.car==0 || now<v.walk_in || now>=v.trip.request.exit {return Walker{}}
+    let home=now>=v.walk_out
+    let age=now-(if home {v.walk_out} else {v.walk_in})
+    companion(Outing{tag:v.trip.person,size:v.people,age:age,home:home,
+        trip:ranch_walk_ms(v.center).to_i64(),dwell:1500,toward_show:true},i)
+}
+
+// Two walkers from the car, or a separate local pedestrian to whom the
+// driver yields. No movement at the private end or during the visit.
+@derive(Copy)
+struct RanchFoot {
+    at:MapPin=MapPin{x:0.0,y:0.0},tag:i32=0,age:i32=0,power:i32=0
+}
+
+fn ranch_foot(v:RanchVisit,now:i64,i:i32)->RanchFoot {
+    let q=v.trip.request
+    if v.trip.car==0 || now<q.leave || now>=q.back {return RanchFoot{}}
+    if now>=q.arrive && now<q.exit {
+        let w=ranch_trip_walker(v,now,i)
+        if w.shade==0 {return RanchFoot{}}
+        return RanchFoot{at:ranch_walk(v.center,w.progress),tag:w.tag,age:w.step.to_i32(),power:w.shade}
+    }
+    if i!=0 {return RanchFoot{}}
+    let back=now>=q.exit
+    let age=(now-(if back {q.exit} else {q.leave})).to_i32()
+    let wait=if back {v.wait_out} else {v.wait_in}
+    let .Some(at)=ranch_crossing(back,age,wait) else {return RanchFoot{}}
+    let day=(q.leave/86400000)
+    RanchFoot{at:at,tag:auto_seed(day,if back {7558} else {7559}),age:age,
+        power:ranch_cross_power(back,age,wait)}
+}

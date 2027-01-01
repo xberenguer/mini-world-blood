@@ -1,0 +1,126 @@
+namespace projector
+
+test "Miracle Mile pair walks to the mapped door and returns after a seek" {
+    let start=1798835139364i64
+    let v=strip_curb_visit(start,vegas_date(start),2)
+    let r=v.trip.request
+    assert v.size==2 && v.trip.person==49080833 && v.walk==116340
+    assert r.place==MIRACLE_ERRAND && r.companions==2 && !r.drive && v.trip.car==0
+    assert r.leave==start && r.arrive==1798835272904 && r.exit==1798836261754 && r.back==1798836395294
+    let h=household_owner(v.trip.person)
+    let occupied=household_at(h,[v.trip],r.arrive)
+    assert (occupied.people&3)==0 && occupied.cars==(1i32<<h.cars)-1
+    assert (household_at(h,[v.trip],r.back).people&3)==3
+    for i in 0i32..2 {
+        let wait=walk_gap()*i.to_i64()+1200
+        let door=strip_curb_walker(v,r.exit+wait,i)
+        let enter=strip_curb_walker(v,r.leave+wait+v.walk,i)
+        assert door.tag==household_person(h,i) && enter.tag==door.tag
+        assert enter.progress==1.0 && door.progress==1.0
+        assert strip_curb_walker(v,r.exit+wait+v.walk,i).progress==0.0
+        assert strip_curb_walker(v,r.leave+wait,i).progress==0.0
+        for at in [r.back,r.exit-1,r.arrive,r.leave-1] {assert strip_curb_walker(v,at,i).shade==0}
+    }
+    let again=1800907751001i64
+    let other=strip_curb_visit(again,vegas_date(again),2)
+    assert other.size==2 && other.trip.person==v.trip.person && other.walk!=v.walk
+    assert strip_curb_visit(r.exit,vegas_date(r.exit),2)==v
+    assert strip_curb_walker(v,start+60000,2).shade==0
+    assert strip_curb_walker(v,start+60000, -1).shade==0
+}
+
+test "Miracle Mile shopper hours and quiet gaps hold for a Pacific year including DST" {
+    let total=0i32
+    let pairs=0i32
+    for day in vegas_january(2027)..vegas_january(2028) {
+        let midnight=home_date(day).midnight
+        let t=vegas_date(midnight)
+        for slot in 0i32..12 {
+            let v=strip_curb_visit(midnight,t,slot)
+            if v.size==0 {continue}
+            assert v.trip.mode==.Other && v.walk>=102000 && v.walk<=125000
+            let r=v.trip.request
+            let a=vegas_date(r.leave)
+            let b=vegas_date(r.back)
+            assert a.hour==10+slot && b.hour==a.hour && a.day==t.day && b.day==t.day
+            if a.weekday!=5 && a.weekday!=6 {assert a.hour<21}
+            assert r.exit-r.arrive>=600000 && r.exit-r.arrive<2400000
+            assert r.arrive-r.leave==r.back-r.exit
+            assert strip_curb_visit(r.back,b,slot)==v
+            total+=1
+            if v.size==2 {pairs+=1}
+        }
+    }
+    assert total==2751 && pairs==1329
+    for at in [1805043960328i64,1825611489280] {
+        let d=vegas_date(at)
+        assert d.hour==10 && strip_curb_visit(at,d,0).trip.request.leave==at
+    }
+    let eve=1798747648179i64
+    assert strip_curb_visit(eve,vegas_date(eve),10).size==0
+    assert strip_curb_visit(eve,vegas_date(eve), -1).size==0
+}
+
+test "Miracle Mile follows the boulevard sidewalk without entering the coach lane" {
+    let a=strip_xy(36.1097678, -115.172597)
+    let b=strip_xy(36.1108919, -115.1723709)
+    let start=strip_curb_point(0.0)
+    let door=strip_curb_point(1.0)
+    assert std.f64.abs(start.0-a.x)<0.01 && std.f64.abs(start.1-a.y)<0.01
+    assert std.f64.abs(door.0-b.x)<0.01 && std.f64.abs(door.1-b.y)<0.01
+    let road=strip_path()
+    for i in 0i32..=200 {
+        let q=strip_curb_point(i.to_f64()/200.0)
+        let k=0u64
+        while road[k+3].to_f64()<q.0 {k+=3}
+        let f=(q.0-road[k].to_f64())/(road[k+3]-road[k]).to_f64()
+        let bus=lane_point(road,k,f, -1.0,strip_coach_offset(),0.0)
+        let side=(q.1-bus.y)*bus.dx-(q.0-bus.x)*bus.dy
+        assert side>2.4
+    }
+}
+
+test "Miracle Mile pair occupies two final ASCII cells then clears them inside" {
+    let now=1798835199364i64
+    let t=vegas_date(now)
+    let v=strip_curb_visit(now,t,2)
+    let day=Vec.filled(1280*832,0x838183u32)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let _=project(mut pix,day,mut keys,mut tiles)
+    let cells=[0u64;2]
+    let clean=[0u32;70]
+    for i in 0i32..2 {
+        let at=strip_curb_point(strip_curb_walker(v,now,i).progress)
+        let col=(at.0*2.0+0.5).to_u64()/5
+        let row=(at.1*2.0+0.5).to_u64()/7
+        let top=(row*7-1)*2560+col*5
+        cells[i.to_u64()]=top
+        for j in 0u64..35 {clean[i.to_u64()*35+j]=pix[top+j/5*2560+j%5]}
+    }
+    assert cells[0]!=cells[1]
+    clear_damage(mut keys)
+    tiles=0
+    // An unrelated or missing plate suppresses the booking's ink.
+    strip_curb(mut pix,mut keys,mut tiles,day,Pan{},now,t)
+    assert tiles==0
+    strip_curb_paint(mut pix,mut keys,mut tiles,Pan{},now,t,v)
+    ascii_finish(mut pix,keys)
+    assert tiles!=0 && ascii_frame(pix)
+    for top in cells {
+        let mask=0u64
+        for j in 0u64..35 {
+            if pix[top+j/5*2560+j%5]!=pix[top] {mask=mask|(1u64<<j)}
+        }
+        assert mask==glyph(105)
+    }
+    assert project(mut pix,day,mut keys,mut tiles)==2
+    tiles=0
+    let inside=v.trip.request.arrive
+    strip_curb_paint(mut pix,mut keys,mut tiles,Pan{},inside,vegas_date(inside),v)
+    assert tiles==0
+    for i in 0u64..2 {
+        for j in 0u64..35 {assert pix[cells[i]+j/5*2560+j%5]==clean[i*35+j]}
+    }
+}

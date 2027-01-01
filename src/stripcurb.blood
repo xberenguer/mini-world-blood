@@ -1,0 +1,87 @@
+namespace projector
+
+// Miracle Mile Shops at Planet Hollywood. The operator gives opening
+// hours at https://www.miraclemileshopslv.com/. These returning local
+// shoppers, their foot travel and their time inside are estimates.
+const MIRACLE_ERRAND:i32=42
+
+@derive(Copy,Eq)
+struct StripCurbVisit {
+    trip:HouseholdTrip=HouseholdTrip{},size:i32=0,walk:i64=0
+}
+
+// Each hour owns a small independent roster. Fit the complete round
+// trip in that hour so a seek never needs to replay earlier arrivals.
+// Daytime hours use the Pacific offset *after* either DST transition.
+fn strip_curb_visit(now:i64,t:VegasTime,slot:i32)->StripCurbVisit {
+    let close=if t.year==2026 && t.month==12 && t.day==31 {20i32}
+        else if t.weekday==5 || t.weekday==6 || (t.year==2027 && t.month==1 && t.day==1) {22}
+        else {21}
+    if slot<0 || slot>=close-10 {return StripCurbVisit{}}
+    let date=home_date(life_day(now,t))
+    let id=date.id.to_i64()*12+slot.to_i64()
+    let visit=auto_seed(id,7240)
+    if visit%5<(if t.weekday==0 || t.weekday==6 {1i32} else {2}) {return StripCurbVisit{}}
+    let h=household(3002000+8*slot+auto_seed(id,7241)%8)
+    let pair=h.members>=2 && auto_seed(id,7242)%3!=0
+    // 147.5 m in 102–125 seconds. Let the last shopper reach the
+    // entrance before counting the shared errand inside the shops.
+    let walk=102000i64+(auto_seed(id,7243)%23001).to_i64()
+    let span=walk+2400+(if pair {walk_gap()} else {0})
+    let stay=600000i64+auto_seed(id,7244).to_i64()*18/10
+    let slack=3600000-2*span-stay
+    let start=life_origin(date)+(10+slot).to_i64()*3600000
+    let leave=start+slack*auto_seed(id,7245).to_i64()/1000000
+    let exit=leave+span+stay
+    let plan=household_plan(h)
+    let trip=household_book(mut plan,HouseholdRequest{drive:false,place:MIRACLE_ERRAND,
+        companions:if pair {2} else {0},leave:leave,arrive:leave+span,exit:exit,back:exit+span})
+    if trip.mode!=.Other {return StripCurbVisit{}}
+    StripCurbVisit{trip:trip,size:if pair {2} else {1},walk:walk}
+}
+
+fn strip_curb_walker(v:StripCurbVisit,now:i64,i:i32)->Walker {
+    if i<0 || i>=v.size {return Walker{}}
+    let r=v.trip.request
+    if now<r.leave || now>=r.back || (now>=r.arrive && now<r.exit) {return Walker{}}
+    let returning=now>=r.exit
+    let start=if returning {r.exit} else {r.leave}
+    let walk=Outing{tag:v.trip.person,size:v.size,age:now-start,home:returning,
+        trip:v.walk,dwell:1200,depart:start}
+    companion(walk,i)
+}
+
+// © OpenStreetMap contributors, ODbL. East sidewalk on Las Vegas Blvd.
+// Simplified strip_xy trace of ways 1436534373, 1436534372, 1479391812
+// in walking order. Stop at entrance node 4996312067. The connecting
+// indoor corridor (1255028424) stays hidden. No boulevard crossing.
+fn strip_curb_point(f:f64)->(f64,f64) {
+    traced_walk([967.62f64,606.49,964.50,606.42,962.61,605.36,963.84,604.54,
+        952.46,595.30,942.73,588.67,939.90,585.46,936.48,580.62,939.85,578.33],f)
+}
+
+fn strip_curb_registered(day:[u32])->bool {
+    // Keep both patches outside the optional SUN1 daylight repairs.
+    let door=lot_stamp(day,MapBox{left:934,top:579,right:938,bottom:583})
+    let bend=lot_stamp(day,MapBox{left:961,top:604,right:965,bottom:608})
+    (door==1431666165205599568 && bend==13424095387878677249) ||
+        (door==13728809500003118236 && bend==16528033188141473385)
+}
+
+priv fn strip_curb_paint(mut pix:[u32],mut keys:[u64],mut tiles:u64,pan:Pan,now:i64,t:VegasTime,v:StripCurbVisit) {
+    for i in 0i32..v.size {
+        let guest=strip_curb_walker(v,now,i)
+        if guest.shade==0 {continue}
+        let at=strip_curb_point(guest.progress)
+        draw_person(mut pix,mut keys,mut tiles,now,t,pan.x,pan.y,at,guest)
+    }
+}
+
+fn strip_curb(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:[u32],pan:Pan,now:i64,t:VegasTime) {
+    if pan.road_backdrop || t.hour<10 || t.hour>=22 || !south_overlap(pan,933,575,971,610) {return}
+    let v=strip_curb_visit(now,t,t.hour-10)
+    let phase=household_phase(v.trip,now)
+    if (phase==.Outbound || phase==.Returning) && strip_curb_registered(day) {
+        strip_curb_paint(mut pix,mut keys,mut tiles,pan,now,t,v)
+    }
+}

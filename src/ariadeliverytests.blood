@@ -1,0 +1,120 @@
+namespace projector
+
+test "ARIA delivery keeps one van through two lights, a hidden appointment and a seek" {
+    let at=1798833910923i64
+    let v=aria_delivery_job(at,at)
+    assert v.car==851058 && v.paint==70 && v.start==at
+    assert v.turn==1798834009900 && v.inside==1798834023900
+    assert v.returning==1798835753490 && v.merge==1798835809900 && v.finish==1798835832900
+    for stamp in [v.finish,v.merge,v.returning,v.inside,v.turn,v.start] {
+        assert aria_delivery_job(stamp,stamp)==v
+    }
+    for stamp in [v.start-1,v.inside,v.returning-1,v.finish] {
+        assert aria_delivery_pose(v,stamp).fade==0
+    }
+    let inbound=aria_delivery_pose(v,v.turn-1)
+    let outbound=aria_delivery_pose(v,v.merge-1)
+    assert inbound.metres==104.384 && !inbound.back && inbound.brake==256
+    assert outbound.metres==18.5 && outbound.back && outbound.brake==256
+    // A continuous road clock cannot defeat the selected date's closure.
+    assert aria_delivery_job(1798779600000,at).car==0
+    assert aria_delivery_job(1797408000000,at).car==0
+    assert aria_delivery_job(at,at-50)==v
+    assert aria_delivery_job(at,DIAL_FIRST-1).car==0
+    assert aria_delivery_job(DIAL_LAST+1,at).car==0
+}
+
+test "ARIA delivery respects office hours, quiet slots and turn phases over a Pacific year" {
+    let count=0i32
+    let held=0i32
+    let back=0i32
+    let last=0i64
+    let start=vegas_january(2027).to_i64()*86400000+28800000
+    for h in 0i64..8760 {
+        let at=start+h*3600000
+        let v=aria_delivery_job(at,at)
+        if v.car==0 {continue}
+        let d=vegas_date(v.start)
+        let w=d.weekday==0 || d.weekday==6
+        assert d.hour>=8 && d.hour<18 && (!w || (d.hour>=9 && d.hour<16))
+        assert v.start>=at && v.start>last && v.finish<at+3600000
+        assert v.returning-v.inside>=900000 && v.returning-v.inside<1900000
+        assert aria_delivery_job(v.finish,v.finish)==v
+        let m=fleet_model(v.car,v.paint)
+        assert m.kind==.Panel && m.trim==.Standard && fleet_reach(m)==5
+        assert service_vehicle(v.car)==0 && county_road_index(v.car)<0
+        assert south_phase(v.turn,SouthGate{start:121000})<SOUTH_GREEN-12000
+        assert south_phase(v.merge,SouthGate{start:49000})<SOUTH_GREEN-12000
+        if v.turn>v.start+15000 {held+=1}
+        if v.merge>v.returning+7000 {back+=1}
+        count+=1
+        last=v.finish
+    }
+    assert count==2083 && held==1383 && back==1379
+}
+
+test "ARIA delivery turns from the signed lane without changing either through track" {
+    let road=south_route(SOUTH_SINATRA_NB)
+    assert south_tracks(road)==2
+    let d=south_demand(road,south_clock(1798833910923,(0,0)))
+    for j in 0i32..104 {
+        let m=2960.3+j.to_f64()
+        let van=aria_delivery_point(false,j.to_f64())
+        let right=south_point(road,m,3.5)
+        assert std.f64.abs(van.x-right.x)<0.2 && std.f64.abs(van.y-right.y)<0.2
+        for lane in 0i32..2 {assert south_position(road,lane,m,d)<=0.0}
+    }
+    let mouth=strip_xy(36.1065084, -115.1797325)
+    let a=aria_delivery_point(false,136.130)
+    let b=aria_delivery_point(true,16.0)
+    assert std.f64.abs((a.x+b.x)/2.0-mouth.x)<0.001
+    assert std.f64.abs((a.y+b.y)/2.0-mouth.y)<0.001
+    for at in [1798833910923i64,1798822949353,1798826575738] {
+        let v=aria_delivery_job(at,at)
+        assert v.start==at
+        for start in [v.start,v.returning] {
+            let stamp=start
+            let last=0.0f64
+            while stamp<(if start==v.start {v.inside} else {v.finish}) {
+                let s=aria_delivery_pose(v,stamp)
+                assert s.metres>=last && s.metres-last<=0.70
+                let p=aria_delivery_point(s.back,s.metres)
+                assert p.x>856.0 && p.x<917.0 && p.y>780.0 && p.y<825.0
+                assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.00001
+                stamp+=50
+                last=s.metres
+            }
+            assert last>(if start==v.start {151.9f64} else {122.7})
+        }
+    }
+}
+
+test "ARIA delivery masks the tunnel lamps and remains visible on the street at two scales" {
+    let at=1798833910923i64
+    let v=aria_delivery_job(at,at)
+    let pix=Vec.filled(2560*1664,0u32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    for light in [0i32,256] {
+        let ground=if light==0 {0x141223u32} else {0x554558u32}
+        let field=Vec.filled(1280*832,ground)
+        let _=project(mut pix,field,mut keys,mut tiles)
+        for stamp in [v.turn+10000,v.inside-1,v.returning,v.merge-1] {
+            let s=aria_delivery_pose(v,stamp)
+            aria_delivery_ink(mut field,v,s,light,StripLens{})
+            for y in 787u64..804 {
+                for x in 879u64..899 {
+                    if aria_delivery_cover(x.to_i32(),y.to_i32()) {assert field[1280*y+x]==ground}
+                    field[1280*y+x]=ground
+                }
+            }
+        }
+        let waiting=aria_delivery_pose(v,v.turn-1000)
+        aria_delivery_ink(mut field,v,waiting,light,StripLens{})
+        assert project(mut pix,field,mut keys,mut tiles)>=2 && ascii_frame(pix)
+        let q=StripLens{x:(640-VALLEY_TILE_LEFT)*128-640*256,
+            y:(416-VALLEY_TILE_TOP)*128-416*256,n:256}
+        aria_delivery_ink(mut field,v,waiting,light,q)
+        assert project(mut pix,field,mut keys,mut tiles)>0 && ascii_frame(pix)
+    }
+}
