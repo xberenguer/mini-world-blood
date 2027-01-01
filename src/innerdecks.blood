@@ -1,0 +1,300 @@
+namespace projector
+
+// Central illustration only. Survey anchors are odd x, even y, each
+// covering 2 x 2 native samples and 16 projected quarter samples.
+// Geometry © OpenStreetMap contributors, 2026-12-26. Heights from USGS 3DEP.
+// The small set of stepped interiors is registered after the materials
+// and copper towers, before any ground or daylight receiver cache.
+@derive(Copy)
+struct InnerSite {
+    box:MapBox,prior:i32,art:u64,field:u64
+}
+const INNER_X:i32=781
+const INNER_Y:i32=146
+const INNER_W:i32=374
+const INNER_H:i32=324
+const INNER_N:u64=374*324
+
+priv fn inner_sites()->[InnerSite;4] {
+    [
+        InnerSite{box:MapBox{left:781,top:264,right:841,bottom:324},prior:7,
+            art:0x7f5a15150bc14312,field:0x1cd186e947d8b296},
+        InnerSite{box:MapBox{left:933,top:398,right:997,bottom:470},prior:50,
+            art:0x79f52e137b9ed3cb,field:0xef27539ae83c0377},
+        InnerSite{box:MapBox{left:1049,top:146,right:1077,bottom:180},prior:5,
+            art:0xdd1015911efb6cfb,field:0xc0a9bc272d6ed32d},
+        InnerSite{box:MapBox{left:1135,top:174,right:1155,bottom:200},prior:4,
+            art:0xd23c905c6b48042f,field:0x6522a1b7cafc88ec}
+    ]
+}
+
+// The two local axes follow the rotated street grid. Use the July–August
+// 2022 3DEP bands in half-samples, only inside the matched older extrusion.
+priv fn inner_level(prior:i32,x:i32,y:i32)->i32 {
+    let a=2*x+3*y
+    let b=4*x-5*y
+    if prior==7 {
+        // Shared employee garage behind Venetian Expo. The high strip
+        // runs along the long side. Keep both approaches and end cuts.
+        if a<2492 || a>2536 || b<1548 || b>1904 || (a<2514 && b<1630) {return 0}
+        return if a>=2498 && a<=2510 && b>=1634 && b<=1826 {30} else {28}
+    }
+    if prior==50 {
+        // Horseshoe east podium and its lower return. Both are inside
+        // the parent. The tall crossed wing and south terraces stay put.
+        if a<3222 || a>3318 || b<1506 || b>1764 || x>991 {return 0}
+        return if a>=3240 && b>=1556 {10} else {6}
+    }
+    if prior==5 {
+        // 3883 Howard Hughes Parkway, including the higher equipment.
+        if a<2618 || a>2642 || b<3350 || b>3458 {return 0}
+        return if x>=1061 && x<=1069 && b>=3392 && (a>=2624 || x>=1067) {28} else {25}
+    }
+    // 3960 Howard Hughes Parkway. Preserve the inset southwest edge.
+    if prior!=4 || x<1137 || x>1151 || y<188 || y>196 ||
+        (x<1141 && y<192) || (x>1143 && y>194) {return 0}
+    if x>=1141 && x<=1149 && y<=194 && (x<=1145 || y<=192) {23} else {20}
+}
+
+priv fn inner_index(x:i32,y:i32)->u64 {((y-INNER_Y)*INNER_W+x-INNER_X).to_u64()}
+priv fn inner_sun(x:i32,y:i32)->u64 {
+    32u64+2*((y-NORTH_TOP)/2*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+}
+priv fn inner_bit(x:i32,y:i32)->u8 {1u8<<((x-NORTH_LEFT)%2+2*(y%2)).to_u8()}
+
+@overflow(wrap)
+priv fn inner_field(box:MapBox,raw:[u8],old:[u32])->u64 {
+    let h=14695981039346656037u64
+    for y in box.top..box.bottom {for x in box.left..box.right {
+        let a=inner_sun(x,y)
+        let f=old[inner_index(x,y)].to_u64()|(raw[a].to_u64()<<32)|(raw[a+1].to_u64()<<40)
+        h=(h^f)*1099511628211
+    }}
+    h
+}
+
+// q indexes a 4 x 4 grid of half-samples. Odd rises change the upper
+// and lower rows independently. Shifting a packed word would lose a row.
+priv fn inner_tap(x:i32,y:i32,q:i32,z:i32)->(u64,u32) {
+    let v=2*y+q/4-z
+    (inner_index(x+q%4/2,v/2),(8*(q%2+2*(v%2))).to_u32())
+}
+
+// Retire only these exact old quarters first. Reproject in a second
+// pass so a shifted roof cannot erase itself or a neighbor. Unresolved
+// wall is 255. Removing a receiver never designates new ground.
+priv fn inner_pass(s:InnerSite,old:[u32],mut next:[u32],mut raw:[u8],project:bool) {
+    let area=s.box
+    for row in 0i32..(area.bottom-area.top)/2 {for col in 0i32..(area.right-area.left)/2 {
+        let x=area.left+col*2
+        let y=area.top+row*2
+        let at=inner_sun(x,y)
+        let h=inner_level(s.prior,x,y)
+        if h==0 || raw[at].to_i32()!=s.prior || 2*(y-area.top)<std.num.max(s.prior,h) {continue}
+        let hits=0i32
+        for q in 0i32..16 {
+            let (i,k)=inner_tap(x,y,q,s.prior)
+            if ((old[i]>>k)&255)==s.prior.to_u32() {hits+=1}
+        }
+        if hits==0 || (s.prior!=50 && hits!=16) {continue}
+        // The southeast diagonal has three isolated top-left quarters.
+        // Each is inside its mapped low part beside matching measured
+        // neighbors. Leaving even one at 50 casts a false tower ray.
+        // Preserve its other quarters and reject the mixed northeast cut.
+        if hits==1 && (2*x+3*y<3316 || old[inner_index(x,y-25)]!=0xffffff32) {continue}
+        if project {raw[at]=h.to_u8()}
+        for q in 0i32..16 {
+            let (i,k)=inner_tap(x,y,q,s.prior)
+            if ((old[i]>>k)&255)!=s.prior.to_u32() {continue}
+            if !project {next[i]|=255u32<<k;continue}
+            let (j,b)=inner_tap(x,y,q,h)
+            let here=((next[j]>>b)&255).to_i32()
+            if here!=255 && here>=h {continue}
+            let prior=((old[j]>>b)&255).to_i32()
+            if prior!=0 && prior!=s.prior {continue}
+            let px=x+q%4/2
+            let py=(2*y+q/4-h)/2
+            let gate=inner_sun(px,py)+1
+            let bit=inner_bit(px,py)
+            if next[j]==0 && (raw[gate]&bit)==0 {next[j]=0xffffffff}
+            next[j]=(next[j]&(0xffffffffu32^(255u32<<b)))|(h.to_u32()<<b)
+            raw[gate]&=255u8^bit
+        }
+    }}
+}
+
+priv fn inner_paint(prior:i32,x:i32,y:i32,c:u32)->bool {
+    let r=((c>>16)&255).to_i32()
+    let g=((c>>8)&255).to_i32()
+    let b=(c&255).to_i32()
+    if prior==7 {return g>=149 && g<=196 && r-g>=7 && r-g<=23 && g-b>=0 && g-b<=17}
+    if prior==50 {return g>=174 && g<=200 && r-g>=42 && r-g<=60 && g-b>=35 && g-b<=55}
+    if prior==5 {return g>=204 && g<=231 && r-g>=6 && r-g<=21 && g-b>=1 && g-b<=23 &&
+        (x<1067 || y<155)}
+    prior==4 && g>=126 && g<=151 && r-g>= -7 && r-g<=14 && g-b>= -8 && g-b<=10 && y<=185
+}
+
+// Register only uniform exposed tops. Keep the original plate, including
+// all LEDs and lamp values. A sample already owned by a lift wins later.
+priv fn inner_caps(mut caps:Vec<u32>,s:InnerSite,day:[u32],raw:[u8],old:[u32],next:[u32]) {
+    let a=s.box
+    for y in a.top..a.bottom {for x in a.left..a.right {
+        let i=inner_index(x,y)
+        let h=(next[i]&255).to_i32()
+        if old[i]==next[i] || h==0 || h>=225 || next[i]!=0x01010101u32*h.to_u32() {continue}
+        let v=y+(h+1)/2
+        if v>=a.bottom || inner_level(s.prior,x-(x-NORTH_LEFT)%2,v-v%2)!=h ||
+            raw[inner_sun(x,v)].to_i32()!=h {continue}
+        let p=(1280*y+x).to_u64()
+        if inner_paint(s.prior,x,y,day[p]) {caps.push((h.to_u32()<<24)|p.to_u32())}
+    }}
+}
+
+fn inner_install(day:[u32],mut map:South) {
+    if !strip_matched(map) || !sun_artwork(day) || map.solar.survey_center ||
+        map.solar.inner.len()!=0 || map.solar.roofs.rows.len()!=VALLEY_H.to_u64()+1 {return}
+    let old=Vec.filled(INNER_N,0u32)
+    for y in INNER_Y..INNER_Y+INNER_H {
+        let row=(y-NORTH_TOP).to_u64()
+        let lo=map.solar.roofs.rows[row].to_u64()
+        let hi=map.solar.roofs.rows[row+1].to_u64()
+        if lo>hi || hi>map.solar.roofs.faces.len() {return}
+        for i in lo..hi {
+            let f=map.solar.roofs.faces[i]
+            let x=(f&0xffffffff).to_i32()+NORTH_LEFT
+            if x>=INNER_X && x<INNER_X+INNER_W {old[inner_index(x,y)]=(f>>32).to_u32()}
+        }
+    }
+    let .Some(raw)=move map.solar.data else {map.solar.data=.None;return}
+    if strip_survey(raw) {
+        let next=old.clone()
+        let changed=false
+        let homes=home_sites()
+        for s in inner_sites() {
+            if lot_stamp(day,s.box)!=s.art || strip_windows(homes,s.box) ||
+                inner_field(s.box,raw,old)!=s.field {continue}
+            inner_pass(s,old,mut next,mut raw,false)
+            inner_pass(s,old,mut next,mut raw,true)
+            inner_caps(mut map.solar.inner,s,day,raw,old,next)
+            changed=true
+        }
+        if changed {
+            for i in 0u64..INNER_N {if next[i]==old[i] {next[i]=0xfefefefe}}
+            replace_roof_window(mut map.solar.roofs,mut next,INNER_X,INNER_Y,INNER_W,INNER_H)
+            map.solar.shade=.None
+            map.solar.epoch= -1
+        }
+    }
+    map.solar.data=.Some(move raw)
+}
+
+// One registration per exposure cache, with the normal strip_above ray,
+// clock and light curve. Existing fixed-shadow recoveries retain ownership.
+fn inner_lifts(mut lifts:Vec<StripLift>,mask:[u8],caps:[u32]) {
+    if caps.len()==0 || mask.len()!=1479*832 {return}
+    let used=Vec.filled(INNER_N,0u8)
+    for k in 0u64..lifts.len() {
+        let p=lifts[k]
+        if p.x>=INNER_X && p.x<INNER_X+INNER_W && p.y>=INNER_Y && p.y<INNER_Y+INNER_H {
+            used[inner_index(p.x,p.y)]=1
+        }
+    }
+    for cap in caps {
+        let p=(cap&0xffffff).to_i32()
+        let x=p%1280
+        let y=p/1280
+        if x<INNER_X || x>=INNER_X+INNER_W || y<INNER_Y || y>=INNER_Y+INNER_H {continue}
+        let i=inner_index(x,y)
+        if used[i]!=0 || mask[(1479*y+x-MAP_LEFT).to_u64()]!=0 {continue}
+        used[i]=1
+        lifts.push(StripLift{x:x,y:y,rise:(cap>>24).to_i32(),delta:0})
+    }
+}
+
+test "Central roof steps leave the Horseshoe crossed wing and the Hughes glass clear" {
+    assert inner_level(7,809,300)==28 && inner_level(7,807,296)==30
+    assert inner_level(7,781,314)==0 && inner_level(7,839,320)==0
+    assert inner_level(50,971,444)==10 && inner_level(50,957,440)==6
+    assert inner_level(50,921,454)==0 && inner_level(50,955,436)==0
+    assert inner_level(50,943,454)==0 && inner_level(50,993,442)==0
+    assert inner_level(5,1057,170)==25 && inner_level(5,1067,166)==28
+    assert inner_level(4,1143,192)==23 && inner_level(4,1147,194)==20
+    assert !inner_paint(5,1068,164,0xecdfd3) && !inner_paint(7,809,300,0xe9b5a3)
+    assert inner_paint(50,971,439,0xecb889)
+}
+
+test "Central roof moves only a complete garage tile and respects each prior quarter" {
+    let sites=inner_sites()
+    let s=sites[0]
+    let raw=Vec.filled(inner_sun(841,324)+4,0u8)
+    let old=Vec.filled(INNER_N,0u32)
+    let a=inner_sun(809,300)
+    let b=inner_sun(809,286)
+    raw[a]=7
+    raw[b+1]=15
+    let p=inner_index(809,296)
+    let v=inner_index(809,286)
+    for i in 0u64..2 {
+        old[p+i]=0x07070303
+        old[p+INNER_W.to_u64()+i]=0x07070707
+        old[p+2*INNER_W.to_u64()+i]=0x04040707
+    }
+    old[v]=0x00350000
+    let sig=inner_field(s.box,raw,old)
+    old[p]^=1u32<<16
+    let cut=old.clone()
+    assert inner_field(s.box,raw,old)!=sig
+    inner_pass(s,old,mut cut,mut raw,false)
+    inner_pass(s,old,mut cut,mut raw,true)
+    assert raw[a]==7 && raw[b+1]==15 && cut[p]==old[p] && cut[v]==old[v]
+    old[p]^=1u32<<16
+    let next=old.clone()
+    inner_pass(s,old,mut next,mut raw,false)
+    inner_pass(s,old,mut next,mut raw,true)
+    assert raw[a]==28 && raw[b+1]==0 && inner_field(s.box,raw,old)!=sig
+    assert next[p]==0xffff0303 && next[p+2*INNER_W.to_u64()]==0x0404ffff
+    assert next[v]==0x1c351c1c && next[v+1]==0x1c1c1c1c
+    assert next[p-1]==0 && next[v-1]==0
+}
+
+test "Central roof keeps a singleton cut and never paints over a nearer tower" {
+    let sites=inner_sites()
+    let s=sites[1]
+    let raw=Vec.filled(inner_sun(997,470)+4,0u8)
+    let old=Vec.filled(INNER_N,0u32)
+    let a=inner_sun(971,444)
+    let p=inner_index(971,419)
+    let v=inner_index(971,439)
+    raw[a]=50
+    old[p]=0x00000032
+    old[v]=0x00000044
+    // This corner has just one confirmed upper-left quarter. The three
+    // other rays are unresolved, never three additional roof samples.
+    let end=inner_index(987,423)
+    let lip=inner_index(987,443)
+    let east=inner_sun(987,448)
+    raw[east]=50
+    old[end]=0xffffff32
+    let cut=old.clone()
+    inner_pass(s,old,mut cut,mut raw,false)
+    inner_pass(s,old,mut cut,mut raw,true)
+    assert raw[east]==10 && cut[end]==0xffffffff && cut[lip]==0xffffff0a
+    assert raw[a]==50 && cut[p]==old[p] && cut[v]==old[v]
+    old[p]=0x0c0c3232
+    let next=old.clone()
+    inner_pass(s,old,mut next,mut raw,false)
+    inner_pass(s,old,mut next,mut raw,true)
+    assert raw[a]==10 && next[p]==0x0c0cffff && next[v]==0x00000a44
+}
+
+test "Central roof keeps one solar owner, no added pigment or lamp floor" {
+    let lifts=Vec.with_capacity<StripLift>(3)
+    lifts.push(StripLift{x:971,y:439,rise:10,delta:7})
+    let mask=Vec.filled(1479*832,0u8)
+    mask[(1479*439+972-MAP_LEFT).to_u64()]=1
+    let p=0x0a000000u32+439u32*1280+971
+    inner_lifts(mut lifts,mask,[p,p+1,p+2,p+2])
+    assert lifts.len()==2 && lifts[0].delta==7
+    let cap=lifts[1]
+    assert cap.x==973 && cap.y==439 && cap.rise==10 && cap.delta==0 && cap.ambient==0
+}

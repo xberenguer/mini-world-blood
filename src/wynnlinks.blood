@@ -1,0 +1,89 @@
+namespace projector
+
+// Match the established lower fairways and their dark, planted berms.
+// A canopy is a darker material in its own right. No offset tree shadow.
+// Cut direction follows each side of the course at the native scale.
+priv fn wynn_cut(kind:i32,x:i32,y:i32)->u32 {
+    let tone=[
+        0u32,0x2d5338,0x385e3d,0x375c3d,0x52734a,
+        0xbca477,0x744d3d,0x263d2b,0xb09b7b,0x102b33,
+        0x142d30,0x476741,0x907960,0x836b5e,0x143744]
+    let t=grain(x,y+125)%9-4
+    let patch=grain(x/3,(y+114)/3)%9-4
+    let variation=if kind==7 {2*t+2*patch}
+        else if kind==6 {t+2*patch}
+        else if kind==2 || kind==3 {
+            let pitch=if x<786 {x*2+3*y} else {3*x+4*y}
+            t/2+patch/2+(if texture_cycle(pitch,21)<10 {2i32} else { -2})
+        } else {t+patch/2}
+    tint(tone[kind.to_u64()],variation)
+}
+
+fn wynn_surface(day:u32,night:u32,kind:i32,x:i32,y:i32)->(u32,u32) {
+    if kind<=0 || kind>14 || y>40 || y< -109 {return (day,night)}
+    let wet=kind==9 || kind==10
+    let fade=lamp_fade(41-y,32)
+    let influence=if wet || kind==13 {0i32}
+        else if kind==6 || kind==7 || kind==5 {237}
+        else if kind==4 || kind==11 || kind==14 {219}
+        else if kind==8 || kind==12 {152} else {155}
+    let coat=twilight(wynn_cut(kind,x,y),day,(influence*fade/256).to_u32())
+    // Only unoccupied terrain carries the old northern blue bias.
+    // Bright edges on cart paths and sand were synthetic night lights.
+    // Preserve the continuous lake silhouette and every off-site lamp.
+    // The northern sheet receives night_exposure during the draw.
+    // The illustration was exposed at load time. Work in the same
+    // light space so the two sheets meet at the same luminance.
+    let pigment=if wet || kind==14 {0x091620u32}
+        else if kind==7 {0x0d1720} else if kind==6 {0x201d24}
+        else if kind==5 {0x37353e} else if kind==8 {0x3b3848}
+        else if kind==12 || kind==13 {0x322e3a}
+        else if kind==4 {0x18232au32} else {0x0c1926}
+    let dim=if y<0 {pigment} else {night_exposure(pigment)}
+    let dusk=twilight(dim,night,fade.to_u32())
+    (coat|(day&0xff000000),dusk|(night&0xff000000))
+}
+
+fn wynn_run(mut day:[u32],mut night:[u32],mut n:North,start:i32,y:i32,strip:str) {
+    if strip.len()%2!=0 || y< -109 || y>40 || start<650 || start>1017 {return}
+    let x=start
+    for i in 0u64..strip.len()/2 {
+        let kind=strip.byte(i*2).to_i32()-65
+        let width=strip.byte(i*2+1).to_i32()-64
+        if kind<0 || kind>14 || width<1 || width>26 || x+width>1018 {return}
+        let stop=x+width
+        if kind!=0 {
+            for u in x..stop {
+                if y<0 {
+                    let k=((y-NORTH_TOP)*NORTH_COLS+u-NORTH_LEFT).to_u64()
+                    let pair=wynn_surface(n.light[k],n.dark[k],kind,u,y)
+                    n.light[k]=pair.0
+                    n.dark[k]=pair.1
+                } else {
+                    let k=(y*1280+u).to_u64()
+                    let pair=wynn_surface(day[k],night[k],kind,u,y)
+                    day[k]=pair.0
+                    night[k]=pair.1
+                }
+            }
+        }
+        x=stop
+    }
+}
+
+test "Wynn joins turf in both exposures while retaining sand, water and the lower course" {
+    for kind in 0i32..15 {
+        let ink=wynn_surface(0x30563b,0x080f18,kind,820,41)
+        assert ink.0==0x30563b && ink.1==0x080f18
+    }
+    let sand=wynn_surface(0x30563b,0xf4e8c2,5,722, -23)
+    let turf=wynn_surface(0x30563b,0x0c1820,1,722, -23)
+    assert sand.0>>16>148 && night_exposure(sand.1)==night_exposure(0x37353e) && turf.1==0x0c1926
+    let water=wynn_surface(0x082232,0x071620,9,825, -48)
+    assert water.0==0x082232 && water.1==0x091620
+    for kind in 1i32..15 {
+        let a=wynn_surface(0x30563b,0x08171d,kind,800, -1)
+        let b=wynn_surface(0x30563b,0x010303,kind,800,0)
+        assert night_exposure(a.1)==b.1
+    }
+}

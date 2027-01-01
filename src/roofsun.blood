@@ -119,15 +119,36 @@ priv fn reno_shrine(mut light:[u32],roof:RoofReceivers) {
 // footprint of each elevated sample, subtract its height along the
 // same light ray, then combine visible quarters exactly once.
 fn roof_field(mut roof:RoofReceivers,limits:[i32],ox:i32,oy:i32,sun:MapPin) {
+    roof_field_sites(mut roof,limits,ox,oy,sun,NorthSites{})
+}
+
+fn roof_field_sites(mut roof:RoofReceivers,limits:[i32],ox:i32,oy:i32,sun:MapPin,s:NorthSites) {
     if roof.rows.len()!=VALLEY_H.to_u64()+1 || limits.len()!=SUN_TILES {return}
     let reach=std.f64.round(std.num.max(std.f64.abs(sun.x),std.f64.abs(sun.y))*256.0/1.1).to_i32()
+    let ray=MapPin{x:sun.x/0.275,y:sun.y/0.275}
+    let box=strat_roof_box(s,ray)
+    let left=box.left-NORTH_LEFT-2*ox
+    let right=box.right-NORTH_LEFT-2*ox
+    let pad=11.5*std.f64.sqrt(ray.x*ray.x+ray.y*ray.y)
+    let low=std.f64.min(0.0,ray.x*s.spike)-pad
+    let high=std.f64.max(0.0,ray.x*s.spike)+pad
     let result=Vec.filled(4*SUN_TILES,0u8)
     for y in 0i32..2*SUN_H {
         let row=(2*oy+y).to_u64()
+        let world_y=NORTH_TOP+2*oy+y
+        let cast=world_y>=box.top && world_y<box.bottom && left<2*SUN_W && right>0
         for i in roof.rows[row].to_u64()..roof.rows[row+1].to_u64() {
             let f=roof.faces[i]
             let x=(f&0xffffffff).to_i32()-2*ox
             if x<0 || x>=2*SUN_W {continue}
+            let near=cast && x>=left && x<right
+            if near {
+                // Reject off-axis faces once. Allow every possible roof
+                // lift and the quarter offsets within this sample.
+                let dx=(NORTH_LEFT+2*ox+x).to_f64()-s.base.x
+                let cross=dx*ray.y-(world_y.to_f64()-s.base.y)*ray.x
+                near=cross>=low && cross<=high
+            }
             let weight=0i32
             for k in 0i32..4 {
                 let h=((f>>(32+8*k).to_u64())&255).to_i32()
@@ -135,7 +156,11 @@ fn roof_field(mut roof:RoofReceivers,limits:[i32],ox:i32,oy:i32,sun:MapPin) {
                 let base=(2*y+k/2+h)/4
                 if base>=SUN_H {continue}
                 let extent=limits[(base*SUN_W+x/2).to_u64()]
-                weight+=std.num.clamp(extent-reach*h,0,255)
+                let w=std.num.clamp(extent-reach*h,0,255)
+                if near && h>0 && w<255 {
+                    w=std.num.max(w,strat_roof_tap(s,ray,NORTH_LEFT+2*ox+x,world_y,k,h))
+                }
+                weight+=w
             }
             result[(y*2*SUN_W+x).to_u64()]=((weight+2)/4).to_u8()
         }
