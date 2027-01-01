@@ -1,0 +1,124 @@
+namespace projector
+
+// Synthetic paint directory only. Supply x,y pairs in tile order so a
+// single pool can cross an edge without admitting an entire survey.
+priv fn drain_mixed_fixture(xy:[i32],mat:u8)->Drainage {
+    let d=Drainage{marks:Vec.filled(DRAINAGE_FIRST+4*xy.len(),0u8),
+        state:Vec.filled(1,PoolState{fill:400,wet:256,source:1}),active:true}
+    std.bytes.store_u32_le_slice(mut d.marks,32,DRAINAGE_FIRST.to_u32())
+    for i in 0u64..xy.len()/2 {
+        let x=xy[2*i]-VALLEY_TILE_LEFT
+        let y=xy[2*i+1]-VALLEY_TILE_TOP
+        let tile=(y/256*128+x/256).to_u64()
+        for j in tile+1..10753 {std.bytes.store_u32_le_slice(mut d.marks,64+4*j,(i+1).to_u32())}
+        let p=DRAINAGE_FIRST+8*i
+        std.bytes.store_u16_le_slice(mut d.marks,p,(y%256*256+x%256).to_u16())
+        d.marks[p+6]=mat
+        d.marks[p+7]=208
+    }
+    d
+}
+
+test "Mixed LINQ inlet retains the first dry or wet pass and the guideway at every half step" {
+    let xy=[814i32,346,815,346,815,347]
+    let d=drain_mixed_fixture(xy,6)
+    let base=0xffcd2143u32
+    let now=1693608750000i64
+    let frame=Vec.filled(1280*832,base)
+    let wings=Vec.filled(199*832,base)
+    let crop=Vec.filled(CROP_SIZE,base)
+    let view=Vec.filled(frame.len(),base)
+    let none=[0u64;1]
+    let at=346u64*1280+815
+    for level in [65536i32,0] {
+        d.active=level==0
+        frame[at-1]=base
+        frame[at]=base
+        drainage_paint(mut frame,mut none[..0],d,-128*VALLEY_TILE_LEFT,-128*VALLEY_TILE_TOP,128,1280,level,now,0)
+        let stage=if d.active {d.state[0]} else {PoolState{}}
+        let edge=drainage_surface(base,stage,0,6,814,346,level,now%16000000,0)
+        assert frame[at-1]==(0xff000000|twilight(edge,base,150))
+        assert frame[at]!=base && frame[at+1280]==base
+        for pan in [south_pan(0,14),north_pan(356,-138),north_pan(357,-138),north_pan(356,-137),north_pan(357,-137)] {
+            let box=valley_tiles(pan.x,pan.y,false).source
+            let across=pan.x%2!=0
+            let down=pan.y%2!=0
+            north_plate(mut crop,frame,wings,box.left,box.top,across,down)
+            let row=346-box.top
+            let col=815-box.left
+            let src=(row*1281+col).to_u64()
+            let dst=(row*1280+col).to_u64()
+            sample_span(mut view[dst-1..dst+1],crop[src-1..src+1283],across,down)
+            let partial=view[dst-1]
+            let lip=view[dst]
+            drainage_mixed(mut view,mut none[..0],d,pan,false,level,now)
+            assert view[dst-1]==partial && view[dst]==lip
+            // The former second pass would measurably change this sample.
+            drainage_paint(mut view,mut none[..0],d,(pan.x-2*VALLEY_TILE_LEFT)*64,
+                (pan.y-2*VALLEY_TILE_TOP)*64,128,1280,level,now,0)
+            assert view[dst]!=lip
+        }
+    }
+}
+
+test "A reach crossing the centre or either wing keeps the first exterior tap on odd pans" {
+    let xy=[40i32,-1, -100,10,-99,10, 40,0, 1379,57,1380,57, 424,831,424,832]
+    let d=drain_mixed_fixture(xy,3)
+    let base=0xcd2143u32
+    let frame=Vec.filled(1280*832,base)
+    let view=Vec.filled(frame.len(),base)
+    let none=[0u64;1]
+    drainage_paint(mut frame,mut none[..0],d,-128*VALLEY_TILE_LEFT,-128*VALLEY_TILE_TOP,128,1280,65536,0,0)
+    // Camera, last painted world tap, offset to the first exterior tap.
+    for q in [(-199i32,-1i32,-99i32,10i32,-1i32),(1,-1,40,0,-1280),
+              (203,3,1379,57,1),(2759,1,1379,57,1),(1,1663,424,831,1280)] {
+        let pan=valley_pan(q.0,q.1)
+        let sides=Vec.filled(199*832,base)
+        let left=if pan.x<0 { -99i32} else {1181}
+        drainage_paint(mut sides,mut none[..0],d,(left-VALLEY_TILE_LEFT)*128,-128*VALLEY_TILE_TOP,128,199,65536,0,0)
+        // Both clocks must begin on the already painted wing at release.
+        let prior=Vec.filled(sides.len(),base)
+        restore_sides(mut prior,sides,pan.x)
+        join_pixels(mut sides,prior,256)
+        let box=valley_tiles(pan.x,pan.y,false).source
+        let crop=Vec.filled(CROP_SIZE,base)
+        north_plate(mut crop,frame,sides,box.left,box.top,true,true)
+        sample_south(mut view,crop,true,true)
+        let at=(q.3-box.top)*1280+q.2-box.left
+        let inside=at.to_u64()
+        let outside=(at+q.4).to_u64()
+        let first=view[inside]
+        let before=view[outside]
+        drainage_mixed(mut view,mut none[..0],d,pan,false,65536,0)
+        assert first!=base && view[inside]==first && view[outside]!=before
+    }
+}
+
+test "Far drainage still paints the first exterior column and marks it for restoration" {
+    let xy=[1379i32,57,1380,57]
+    let d=drain_mixed_fixture(xy,3)
+    let pan=south_pan(2760,0)
+    let view=Vec.filled(1280*832,0xffcd2143u32)
+    let marks=[0u64;832]
+    assert far_camera(pan,CROP_SIZE)
+    drainage_mixed(mut view,mut marks,d,pan,true,32768,0)
+    assert marks[57]==1 && view[57*1280]!=0xffcd2143 && view[57*1280+1]==0xffcd2143
+    assert view[57*1280]>>24==255
+}
+
+test "First drainage on a guard grid and a clipped overview remains independent of the plate" {
+    let xy=[815i32,346]
+    let d=drain_mixed_fixture(xy,6)
+    let base=0xcd2143u32
+    let grid=Vec.filled(CROP_SIZE,base)
+    let none=[0u64;1]
+    let x= -128*VALLEY_TILE_LEFT
+    let y= -128*VALLEY_TILE_TOP
+    drainage_paint(mut grid,mut none[..0],d,x,y,128,1281,65536,0,0)
+    assert grid[346*1281+815]!=base
+    let at=173u64*1280+407
+    drainage_paint(mut grid[..1280*832],mut none[..0],d,x,y,256,1280,65536,0,174)
+    assert grid[at]==base
+    drainage_paint(mut grid[..1280*832],mut none[..0],d,x,y,256,1280,65536,0,173)
+    assert grid[at]!=base
+}

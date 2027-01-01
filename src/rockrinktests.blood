@@ -1,0 +1,93 @@
+namespace projector
+
+test "Rock Rink follows the one Summerlin season and the two posted closures" {
+    let first=1794614400000i64
+    let end=1800338400000i64
+    assert rock_rink_day(vegas_date(first-1))==.Absent
+    assert rock_rink_day(vegas_date(first))==.Skating
+    assert rock_rink_day(vegas_date(end-3600001))==.Skating
+    assert rock_rink_day(vegas_date(end-3600000))==.Quiet
+    assert rock_rink_day(vegas_date(end-1))==.Quiet && rock_rink_day(vegas_date(end))==.Absent
+    let hours=0i32
+    for i in 0i64..67 {
+        let day=1794556800000i64+i*86400000
+        let t=vegas_date(day)
+        assert t.hour==0 && t.offset== -480
+        let open=[11i64,16,16,16,16,16,10][t.weekday.to_u64()]
+        let close=[20i64,21,21,21,21,22,22][t.weekday.to_u64()]
+        let holiday=day==1795680000000 || day==1798185600000
+        for h in 0i64..24 {
+            let at=day+h*3600000
+            let skate= !holiday && h>=open && h<close
+            let state=rock_rink_day(vegas_date(at))
+            assert (state==.Skating)==skate && rock_rink_day(vegas_date(at+3599999))==state
+            if skate {hours+=1}
+        }
+    }
+    assert hours==444
+    assert rock_rink_day(vegas_date(1798848000000))==.Skating
+    assert rock_rink_day(vegas_date(1798848000000i64+365i64*86400000))==.Absent
+}
+
+test "Rock Rink stays on the eastern turf and clears the rounded boards" {
+    let origin=rock_rink_origin()
+    assert std.f64.abs(origin.x+8600.397)<0.01 && std.f64.abs(origin.y-4839.587)<0.01
+    assert !rock_rink_registered([]) && !rock_rink_visible(west_pan( -7100, -700))
+    assert rock_rink_corner_squared(10.0,14.0)==25.0
+    assert rock_rink_corner_squared(10.0,19.0)>25.0
+    for i in 0i32..3 {
+        for k in -1i64..334 {
+            let a=rock_rink_skater(k*100,i)
+            assert std.f64.abs(a.x)<=6.4 && std.f64.abs(a.y)<=14.5
+            for h in [0.45f64,1.65] {
+                let q=site_point(origin,a.x,a.y,h)
+                for u in 0i32..2 {
+                    for v in 0i32..2 {
+                        let m=site_base(origin,std.f64.floor(q.x).to_i32()+u,std.f64.floor(q.y).to_i32()+v)
+                        assert rock_rink_corner_squared(m.x,m.y)<=25.0
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "Rock Rink masks, motion join and printable cells at the ballpark camera" {
+    let p=summerlin_pan( -9728,3780)
+    let pix=Vec.filled(2560*1664,0x1d2028u32)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let mask=Vec.filled(WEST_SUN_BYTES,0u8)
+    let ref=Vec.filled(40*35,0u32)
+    let at=1798855200000i64
+    for i in 0i32..6 {
+        if i==1 {for value in mut mask {value=255}}
+        let now=if i==5 {at+365*86400000} else {at}
+        let phase=if i>=2 {at+2400} else {at}
+        let clock=DistrictClock{now:now,phase:phase,sky:Conditions{rain:i==4}}
+        let join=if i==3 {MotionJoin{outgoing:at,weight:256}} else {MotionJoin{}}
+        let tiles=0u64
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        rock_rink_draw(mut pix,mut keys,mut tiles,p,mask,vegas_date(now),clock,join)
+        let count=0i32
+        for y in 1049i32..1084 {
+            for x in 1105i32..1145 {
+                if pix[(2560*y+x).to_u64()]==0x1d2028 {continue}
+                count+=1
+                assert keys[(512*((y+1)/7)+x/5).to_u64()]==0
+            }
+        }
+        if i==0 || i==5 {assert count==0 && tiles==0}
+        else {assert count==307 && tiles!=0}
+        ascii_finish(mut pix,keys)
+        let changed=0i32
+        for j in 0u64..ref.len() {
+            let k=2560u64*(1049u64+j/40)+1105+j%40
+            if i==1 {ref[j]=pix[k]}
+            if ref[j]!=pix[k] {changed+=1}
+            pix[k]=0x1d2028
+        }
+        if i==3 {assert changed==0}
+        if i==2 || i==4 {assert changed>0}
+    }
+}

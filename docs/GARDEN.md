@@ -15,8 +15,8 @@ the western path.
 
 ## What to look for
 
-Use the selected Las Vegas clock and offline conditions. These December
-times are PST in 2026. The final two examples are in January 2027.
+Use the selected Las Vegas clock and offline conditions. All times are
+PST in December 2026 and January 2027.
 
 | Local time | Unix milliseconds | Visible in the scene |
 | --- | ---: | --- |
@@ -31,6 +31,8 @@ times are PST in 2026. The final two examples are in January 2027.
 | Dec 29 at 18:00 | 1798596000000 | Cool reflected light on the front benches |
 | Dec 29 at 19:30 | 1798601400000 | The audience starts to leave |
 | Dec 31 at 20:00 | 1798776000000 | Early close |
+| Jan 1 at 17:30 | 1798853400000 | Weather closure, no holiday lights or garden walkers |
+| Jan 2 at 17:30 | 1798939800000 | Scheduled lights and walkers return |
 | Jan 3 at 22:00 | 1799042400000 | End of the holiday display |
 | Jan 4 at 17:00 | 1799110800000 | Ordinary open garden |
 
@@ -41,13 +43,20 @@ sets the following exceptions under **Holiday Dates + Location** and
 **Special Programs**.
 
 * From November 5 through January 3 the lights start at 17:00 and
-  normally turn off at 22:00. December 24, December 31 and January 1
-  end at 20:00. The garden is closed for Christmas.
+  normally turn off at 22:00. December 24 and 31 end at 20:00.
+  The garden is closed for Christmas.
 * December 1 is ambiguous. The general hours and choir list include
   that date. A separate note under First Responders Night says the
   site was closed and that the program moved to December 2–4. The
   model leaves the December 1 holiday evening quiet and retains normal
-  daytime access. This yields 58 lit evenings and 284 hours.
+  daytime access.
+* [Ethel M’s weather notice](https://www.ethelm.com/en-us/locations/henderson-flagship/cactus-garden/holiday-cactus-garden)
+  cancels the Friday, January 1, 2027 holiday garden session. The model
+  omits lights and walkers for its scheduled 17:00–20:00 PST window
+  only. Earlier daytime access remains an estimate. The notice confirms
+  the store stays open until 21:00 and tastings continue. It gives no
+  lamp switching times. The modeled season totals 57 lit evenings and
+  281 hours.
 * **Winter Wonderland** on that same [operator schedule](https://www.ethelm.com/en-us/locations/henderson-flagship/cactus-garden/holiday-cactus-garden)
   confirms one snowfall at 17:30 on December 29 followed by a screening
   at 18:00. [Access Vegas](https://www.access.vegas/ethel-m-holiday-cactus-garden-lights-2026/)

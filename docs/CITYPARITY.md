@@ -4,6 +4,8 @@
 
 Compare the Strip at night with the [Los Angeles skyline](la/README.md).
 
+[Neighborhood surfaces and relief](DISTRICTS.md) · Check occupied roofs, parking rows, roof-edge shadows and underpasses at both desktop fields in daylight, dusk and darkness. Vegas has 20 registered windows plus the listed site checks. Los Angeles retains its own terrain and regional traffic. The equivalent roof survey and seasonal rink inventory remain open there.
+
 [Stores and charging](PREMISES.md) · Las Vegas has native material and sign checks. Los Angeles has a separate station and route inventory. Storefront coverage and on-screen visits remain open in both cities.
 
 **North Strip and central view · 31 December 2026** — [Skyline, lots and supported roof colors](NORTHSKY.md), [habitat movement](HABITAT.md) and [LED masks](STRIP-LIGHTS.md). These are Las Vegas sites. Keep the depth, shade, material confidence, motion and final 5 × 7 readability checks for LA and later regions. LA needs its own roof registration and sign inventory. No Vegas plates, animals or branded programs are assigned to LA.

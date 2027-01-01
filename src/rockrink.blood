@@ -1,0 +1,117 @@
+namespace projector
+
+// Downtown Summerlin, The Lawn, Pacific civil time. Use the venue's
+// later Nov 13 opening where the ticket page says Nov 6. The schedule
+// covers public skating only. No train route or performances are inferred.
+// https://summerlin.com/celebrate-the-holidays-at-downtown-summerlin/
+// https://summerlin.com/event/rock-rink/
+// https://summerlin.com/holidays/
+// https://ice-rink-events.phinch.com/p/summerlin
+@derive(Copy,Eq)
+enum RockRink {Absent,Quiet,Skating}
+
+fn rock_rink_day(t:VegasTime)->RockRink {
+    let d=t.month*100+t.day
+    if !((t.year==2026 && d>=1113) || (t.year==2027 && d<=118)) {return .Absent}
+    if (d==1113 && t.hour<16) || (d==118 && t.hour>=22) {return .Absent}
+    // The installation spans closed hours. The weekly skate schedule
+    // ends at 21:00 on the final Monday, before the event listing ends.
+    if d==1126 || d==1225 {return .Quiet}
+    let open=match t.weekday {6=>10i32,0=>11,_=>16}
+    let close=match t.weekday {5|6=>22i32,0=>20,_=>21}
+    if t.hour>=open && t.hour<close {.Skating} else {.Quiet}
+}
+
+priv fn rock_rink_visible(p:Pan)->bool {
+    p.summerlin && south_overlap(p, -4309,2413, -4292,2426)
+}
+
+fn rock_rink_registered(raw:[u8])->bool {
+    // Six 2 x 2 patches inside the north, middle and south of the turf.
+    let w=WEST_WIDTH
+    surface_matches(west_site_stamp(raw,[(w-4306,2417),(w-4303,2416),(w-4302,2420),
+        (w-4300,2418),(w-4299,2422),(w-4296,2421)]),0x29b4933745dd5fba,0x764bcd1102a24dce)
+}
+
+fn rock_rink_active(map:South,p:Pan,t:VegasTime)->bool {
+    if !rock_rink_visible(p) || rock_rink_day(t)==.Absent || !summerlin_ready(map) {return false}
+    let .Some(raw)=map.summerlin else {return false}
+    rock_rink_registered(raw)
+}
+
+// East turf by The Pavilion within OSM 597093203, bounded by walks
+// 1291616929/1291616930 (© OpenStreetMap contributors, ODbL, 2026-12-26).
+// Maxar WV02, 2022-01-03, Esri Wayback 47471, z19 x94176 y205607/8.
+// https://livingatlas.arcgis.com/wayback/#mapCenter=-115.334359,36.151293,19&active=47471
+// Align the old boards to turf in USDA NAIP m_3611554_sw_11_060_20240516
+// and Vantor 2025-09-10. The 2026 footprint is an estimate, 20 x 38 m
+// lengthwise north-south with 5 m corners (about 8,000 ft²).
+fn rock_rink_origin()->MapPin {site_origin(36.151293, -115.334359)}
+
+fn rock_rink_corner_squared(e:f64,n:f64)->f64 {
+    let x=std.f64.max(0.0,std.f64.abs(e)-5.0)
+    let y=std.f64.max(0.0,std.f64.abs(n)-14.0)
+    x*x+y*y
+}
+
+// Three representative skaters. Two share the outside circuit and one
+// glides inside. Speeds, positions and turnout are estimates.
+fn rock_rink_skater(phase:i64,i:i32)->MapPin {
+    let inner=i==1
+    let period=if inner {26800i64} else {33300}
+    let step=((phase%period+period)%period).to_f64()/period.to_f64()
+    let angle=std.f64.TAU*step+i.to_f64()*1.37
+    let e=if inner {3.3f64} else {6.4}
+    let n=if inner {10.0f64} else {14.5}
+    MapPin{x:e*std.f64.cos(angle),y:n*std.f64.sin(angle)}
+}
+
+priv fn rock_rink_group(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        origin:MapPin,phase:i64,power:i32) {
+    if power<=0 {return}
+    for i in 0i32..3 {
+        let a=rock_rink_skater(phase,i)
+        let coat=match i {0=>0x702e27u32,1=>0x21434a,_=>0x352e3c}
+        for h in [0.45f64,1.05] {
+            let pt=site_point(origin,a.x,a.y,h)
+            preserve_dot(mut pix,mut keys,mut tiles,p,mask,pt,coat,power)
+        }
+        let head=site_point(origin,a.x,a.y,1.65)
+        preserve_dot(mut pix,mut keys,mut tiles,p,mask,head,0xd1b99c,power/2)
+    }
+}
+
+fn rock_rink_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,mask:[u8],
+        t:VegasTime,clock:DistrictClock,join:MotionJoin) {
+    let state=rock_rink_day(t)
+    if state==.Absent || !rock_rink_visible(p) || mask.len()!=WEST_SUN_BYTES ||
+            pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    // Like Park Centre, shift both coordinates for the West mask reader.
+    let shift=WEST_WIDTH*2
+    let camera=Pan{x:p.x+shift,y:p.y}
+    let origin=rock_rink_origin()
+    origin.x+=shift.to_f64()
+    // Estimated ice tones. Keep the underlying sun and shade visible.
+    let dark=if state==.Skating {0x596c74u32} else {0x28343c}
+    let ice=twilight(0xb8c8c7,dark,t.daylight.to_u32())
+    let left=std.num.max( -8616,p.x)
+    let right=std.num.min( -8584,p.x+2560)
+    let top=std.num.max(4828,p.y)
+    let bottom=std.num.min(4852,p.y+1664)
+    if left>=right || top>=bottom {return}
+    for y in top..bottom {
+        for x in left..right {
+            let m=site_base(origin,x+shift,y)
+            let r=rock_rink_corner_squared(m.x,m.y)
+            if r>25.0 || !west_ground_open(mask,x+shift,y) {continue}
+            let alpha=if r>16.0 {132u32} else {192}
+            hotel_dot(mut pix,mut keys,mut tiles,x-p.x,y-p.y,ice,alpha)
+        }
+    }
+    if state!=.Skating {return}
+    let sky=if clock.sky.interpolated {clock.sky} else {settled(clock.sky)}
+    let dry=256-std.num.clamp(std.num.max(sky.wet,sky.storm_light),0,256)
+    let prior=if join.outgoing==clock.phase || join.weight>256 {0i32} else {join.weight.to_i32()}
+    rock_rink_group(mut pix,mut keys,mut tiles,camera,mask,origin,join.outgoing,dry*prior/256)
+    rock_rink_group(mut pix,mut keys,mut tiles,camera,mask,origin,clock.phase,dry*(256-prior)/256)
+}

@@ -49,8 +49,15 @@ fn premises_install(mut city:WindowCity) needs {std.sys.Fs,std.sys.Stdio} {
         return
     }
     let count=flow_word(inner,16)+flow_word(outer,16)
+    // ridge_load checked BSN1 before the optional pair was opened.
+    // Pin only matching sites, never rescan either plate on camera moves.
+    let southwest=durango_shade_sites(city.ridges.basin.view_of(),outer)
+    premises_relief_install(mut city.cache.south.solar,inner)
     city.cache.south.premises=std.bytes.Bytes.into_vec(move inner)
     city.ridges.premises=std.bytes.Bytes.into_vec(move outer)
+    city.ridges.southwest=southwest
+    ridge_clear_ink(mut city.ridges)
+    city.lens.overview.painted=false
     std.sys.Stdio.eprintln("Stores · ${count} registered material cells · © OpenStreetMap contributors")
 }
 
@@ -77,7 +84,18 @@ priv fn premises_channel(base:u32,coat:u32)->u32 {
 // night lighting. Absolute colors are reserved for individually drawn sites.
 @inline
 priv fn premises_coat(old:u32,b:[u8],p:u64,sky:SkyBands,level:i32,alpha:u32)->u32 {
-    if b[p+3]<128 {return premises_mix(old,premises_material(b,p,sky,level),alpha)}
+    if b[p+3]<128 {
+        // A zero night word means daylight survey only. Blend towards
+        // local ambient as the sun falls. Restore the complete underlying
+        // sample at night, including lamps and registered roof lights.
+        if level<65536 && std.bytes.load_u32_le(b,p+8)==0 {
+            if level==0 {return old}
+            let day=std.bytes.load_u32_le(b,p+4)
+            let paint=sun_pixel(day,night_exposure(0x202134),sky)
+            return premises_mix(old,paint,(alpha*level.to_u32()+32768)>>16)
+        }
+        return premises_mix(old,premises_material(b,p,sky,level),alpha)
+    }
     if level==0 {return old}
     let tint=std.bytes.load_u32_le(b,p+4)
     let r=premises_channel(old>>16,tint>>16)
@@ -89,6 +107,18 @@ priv fn premises_coat(old:u32,b:[u8],p:u64,sky:SkyBands,level:i32,alpha:u32)->u3
 // Resolve only the newly exposed interval. Never paint the old part of a
 // pan again. Binary search precedes the short, sequential row walk.
 fn premises_row(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32) {
+    premises_span(mut dst,b,left,y,sky,level,false)
+}
+
+// Restrict the original illustration to the new daylight observations.
+// Older grade offsets and individual night designs have separate owners.
+@inline
+priv fn premises_day_survey(b:[u8],p:u64)->bool {
+    std.bytes.load_u32_le(b,p+8)==0 && (b[p+3]<128 ||
+        (b[p+3]==128 && std.bytes.load_u32_le(b,p+4)==0x6e7b89))
+}
+
+fn premises_span(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32,illustrated:bool) {
     if b.len()==0 || dst.len()==0 || y<NORTH_TOP || y>=VALLEY_BASE {return}
     let row=(y-VALLEY_TILE_TOP).to_u64()
     let first=(left-VALLEY_TILE_LEFT).to_u64()
@@ -110,6 +140,8 @@ fn premises_row(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32) {
             let p=PREMISE_FIRST+12*i
             let q=basin_pair(b,p)
             if q>=z {break}
+            if level==0 && std.bytes.load_u32_le(b,p+8)==0 {continue}
+            if illustrated && !premises_day_survey(b,p) {continue}
             let j=tx*256+(q%256)-first
             dst[j]=premises_coat(dst[j],b,p,sky,level,b[p+2].to_u32())
         }
@@ -118,10 +150,30 @@ fn premises_row(mut dst:[u32],b:[u8],left:i32,y:i32,sky:SkyBands,level:i32) {
 
 fn premises_tile(mut dst:[u32],b:[u8],id:u64,l:BasinLight) {
     if b.len()==0 || id==0 || id>PREMISE_TILES {return}
-    for i in flow_word(b,28+4*id)..flow_word(b,32+4*id) {
+    let begin=flow_word(b,28+4*id)
+    let end=flow_word(b,32+4*id)
+    if begin==end {return}
+    // The native tile id is one-based, unlike both sheet directories.
+    let tile=(id-1).to_i32()
+    let field=if l.southwest!=0 && flow_word(b,8)==1 {
+        durango_shade_field(tile%128,tile/128,l,1)
+    } else {DurangoField{}}
+    for i in begin..end {
         let p=PREMISE_FIRST+12*i
+        if l.level==0 && std.bytes.load_u32_le(b,p+8)==0 {continue}
         let j=basin_pair(b,p)
-        dst[j]=premises_coat(dst[j],b,p,l.sky,l.level,b[p+2].to_u32())
+        dst[j]=durango_shade_coat(dst[j],b,p,l.sky,l.level,b[p+2].to_u32(),field)
+    }
+}
+
+// A tile address is two independent bytes. Clip the sample centres
+// before division so a negative half step never rounds into column zero.
+priv fn premises_axis(mut axis:[i32],origin:i32,n:i32,first:i32,last:i32,pitch:i32) {
+    let lo=first*n
+    let hi=last*n
+    for k in 0i32..256 {
+        let d=origin+k*128
+        axis[k.to_u64()]=if d<lo || d>=hi { -1i32} else {(d/n)*pitch}
     }
 }
 
@@ -130,27 +182,57 @@ fn premises_tile(mut dst:[u32],b:[u8],id:u64,l:BasinLight) {
 // fade as it becomes smaller than a single character. Run exclusively
 // on the clean overview surface at repaint, before activity and lamps.
 fn premises_wide(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32) {
+    premises_wide_lit(mut dst,b,x,y,n,level,first,BasinLight{})
+}
+
+// The city keeps its own SUN1 pass. Only the rim can receive the BSN1
+// field, with the same ten-second sun and lens fade as the ground.
+priv fn premises_wide_lit(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32,l:BasinLight) {
     if b.len()==0 || n<128 || n>=512 || first>=832 {return}
-    let sky=sky_bands(level*256)
     let strength=std.num.min(256,512-n)*128*128/(n*n)
+    if strength==0 {return}
+    let sky=sky_bands(level*256)
+    let rim=l.southwest!=0 && l.strength>0 && level>0 && flow_word(b,8)==1
     let t=std.num.max(0,(y+first*n)/32768)
     let bottom=std.num.min(84,(y+832*n+32767)/32768)
     let left=std.num.max(0,x/32768)
     let right=std.num.min(128,(x+1280*n+32767)/32768)
+    // Below field 512 the view spans less than 20 tiles plus a partial
+    // start. Fill only occupied axes. Keep the original tile and record
+    // order because several coats can land on the same destination.
+    let columns=[0i32;5376]
+    let ready=[false;21]
+    let rows=[0i32;256]
     for ty in t..bottom {
+        let row_ready=false
         for tx in left..right {
             let off=32+4*(ty*128+tx).to_u64()
-            let origin_u=tx*32768+64-x
-            let origin_v=ty*32768+64-y
-            for i in flow_word(b,off)..flow_word(b,off+4) {
+            let begin=flow_word(b,off)
+            let end=flow_word(b,off+4)
+            if begin==end {continue}
+            let col=(tx-left).to_u64()
+            let base=col*256
+            if !ready[col] {
+                premises_axis(mut columns[base..base+256],tx*32768+64-x,n,0,1280,1)
+                ready[col]=true
+            }
+            if !row_ready {
+                premises_axis(mut rows,ty*32768+64-y,n,first,832,1280)
+                row_ready=true
+            }
+            let field=if rim {durango_shade_field(tx,ty,l,OUTER_MIN_RISE)} else {DurangoField{}}
+            for i in begin..end {
                 let p=PREMISE_FIRST+12*i
-                let q=basin_pair(b,p).to_i32()
-                let u=origin_u+(q%256)*128
-                let v=origin_v+(q/256)*128
-                if u<0 || v<first*n || u>=1280*n || v>=832*n {continue}
-                let j=(v/n*1280+u/n).to_u64()
+                if level==0 && std.bytes.load_u32_le(b,p+8)==0 {continue}
                 let alpha=(b[p+2].to_u32()*strength.to_u32()+128)/256
-                dst[j]=premises_coat(dst[j],b,p,sky,level*256,alpha)
+                // With weight one a signed change in [-128,127] rounds
+                // to zero in twilight. Absolute color can still move.
+                if alpha==0 || (alpha==1 && b[p+3]>=128) {continue}
+                let u=columns[base+b[p].to_u64()]
+                let v=rows[b[p+1].to_u64()]
+                if u<0 || v<0 {continue}
+                let j=(v+u).to_u64()
+                dst[j]=durango_shade_coat(dst[j],b,p,sky,level*256,alpha,field)
             }
         }
     }
@@ -166,4 +248,15 @@ test "Roof color adjustments keep the original grain and leave night lighting al
     assert (premises_coat(0x99112233,ink,0,sky,0,220)==0x99112233)
     assert (premises_coat(0x112233,ink,0,sky,65536,0)==0x112233)
     assert (premises_channel(255,133)==255 && premises_channel(1,123)==0)
+}
+
+test "Daylight paving preserves lights, receiver flags and night across cache paths" {
+    let p=[0u8,0,200,0,96,94,92,0,0,0,0,0]
+    let old=0xeeffdb91u32
+    assert (premises_coat(old,p,0,sky_bands(0),0,200)==old)
+    assert (premises_coat(old,p,0,sky_bands(65536),65536,200)==premises_mix(old,0x5c5e60,200))
+    let warm=premises_coat(old,p,0,sky_bands(32768),32768,200)
+    assert (warm>>24==0xee && warm!=old && ((warm>>16)&255)>155)
+    let light=[0u8,0,200,0,96,94,92,0,210,224,250,0]
+    assert (premises_coat(old,light,0,sky_bands(0),0,200)==premises_mix(old,night_exposure(0xfae0d2),200))
 }

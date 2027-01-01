@@ -87,6 +87,20 @@ fn drainage_surface(old:u32,v:PoolState,z:i32,mat:i32,x:i32,y:i32,level:i32,cloc
 // one extra guard row and column are included before half-pixel panning.
 fn drainage_paint(mut out:[u32],mut marks:[u64],d:Drainage,x:i32,y:i32,n:i32,pitch:i32,
                   level:i32,now:i64,first:i32) {
+    drainage_pass(mut out,mut marks,d,x,y,n,pitch,level,now,first,false)
+}
+
+// District pass only. In a mixed city view, world_view already sampled
+// the painted centre and the visible wing. Far crops have no such source.
+// The regional handoff can also have far=false and uses a different grid.
+fn drainage_mixed(mut out:[u32],mut marks:[u64],d:Drainage,pan:Pan,far:bool,level:i32,now:i64) {
+    let composed= !far && beyond_plate(pan) && valley_city_bounds(pan.x,pan.y) && out.len()==1280*832
+    drainage_pass(mut out,mut marks,d,(pan.x-2*VALLEY_TILE_LEFT)*64,(pan.y-2*VALLEY_TILE_TOP)*64,
+        128,1280,level,now,0,composed)
+}
+
+priv fn drainage_pass(mut out:[u32],mut marks:[u64],d:Drainage,x:i32,y:i32,n:i32,pitch:i32,
+                      level:i32,now:i64,first:i32,composed:bool) {
     if d.marks.len()==0 || n<128 || n>=768 || (pitch!=199 && pitch!=1280 && pitch!=1281) {return}
     let rows=out.len().to_i32()/pitch
     let start=std.num.max(0,first)
@@ -117,12 +131,17 @@ fn drainage_paint(mut out:[u32],mut marks:[u64],d:Drainage,x:i32,y:i32,n:i32,pit
                 let w=v0+128*(k/256)
                 if u<0 || u>=pitch*n || w<start*n || w>=rows*n {continue}
                 if wing && ((u/n<99)!=west) {continue}
+                let gx=VALLEY_TILE_LEFT+tx*256+k%256
+                let gy=VALLEY_TILE_TOP+ty*256+k/256
+                // Clip by source tap. On odd pans one output sample can
+                // straddle the plate and a reach can continue past it.
+                if composed && gx>=MAP_LEFT && gx<1380 && gy>=0 && gy<832 {continue}
+                let alpha=linq_exposure(gx,gy,(b[p+7].to_i32()*strength+128)/256)
+                if alpha==0 {continue}
                 let i=(w/n*pitch+u/n).to_u64()
                 let along=if distance==0 || v.speed==0 {0} else {basin_pair(b,distance+2*j).to_i32()}
-                let c=drainage_surface(out[i],v,z,mat,VALLEY_TILE_LEFT+tx*256+k%256,
-                        VALLEY_TILE_TOP+ty*256+k/256,level,phase,along)
-                let alpha=(b[p+7].to_i32()*strength+128)/256
-                if alpha==0 || c==(out[i]&0xffffff) {continue}
+                let c=drainage_surface(out[i],v,z,mat,gx,gy,level,phase,along)
+                if c==(out[i]&0xffffff) {continue}
                 if marks.len()==832 {
                     let row=(w/n).to_u64()
                     marks[row]|=1u64<<((u/n)/20).to_u64()

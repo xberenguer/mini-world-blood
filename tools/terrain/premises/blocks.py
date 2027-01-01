@@ -1,0 +1,155 @@
+"""Incremental native Vegas materials. Reuse only a checked pair of VPR1 plates.
+
+The survey inputs and packed plates stay local. Each new region owns its
+registered samples only. Traffic, light and water remain separate passes.
+"""
+
+import argparse
+import importlib
+import json
+import struct
+from pathlib import Path
+
+import google_crc32c
+import numpy as np
+
+from .blocksun import Footprints
+from .layers import HEIGHT, LEFT, NC, RECORD, STAMP, TOP, WIDTH, Layer, Survey, city
+
+SHEETS = ("city", "rim")
+SECTIONS = (
+    "silverton",
+    "freight",
+    "centennial",
+    "springmountain",
+    "districts",
+    "valley",
+    "tropicanamarket",
+    "silvercampus",
+    "durangoresort",
+    "spanishrange",
+    "southwest",
+    "jones",
+    "linqdeck",
+    "losee",
+    "centennialshops",
+    "plaza",
+    "prologis",
+)
+
+
+def unpack(path, sheet):
+    """Recover the original Layer records including the additive material bit."""
+    buf = path.read_bytes()
+    start = 32 + (NC + 1) * 4
+    if not start + 4 <= len(buf) <= 96 * 1024**2:
+        raise ValueError("Invalid material plate length")
+    count = struct.unpack_from("<I", buf, 16)[0]
+    if (
+        struct.unpack_from("<4s7I", buf)
+        != (b"VPR1", STAMP, sheet, NC, count, WIDTH, HEIGHT, RECORD.itemsize)
+        or len(buf) != start + count * RECORD.itemsize + 4
+        or google_crc32c.value(buf[:-4])
+        != struct.unpack_from("<I", buf, len(buf) - 4)[0]
+    ):
+        raise ValueError("Unregistered or damaged material plate")
+    edges = np.frombuffer(buf, "<u4", NC + 1, 32)
+    spans = np.diff(edges.astype("i8"))
+    if edges[0] or edges[-1] != count or np.any((spans < 0) | (spans > 65536)):
+        raise ValueError("Inconsistent tile directory")
+    table = np.frombuffer(buf, RECORD, count, start).copy()
+    index = np.repeat(np.arange(NC, dtype="<u4"), spans)
+    coord = table["key"] & 65535
+    alpha = (table["key"] >> 16) & 255
+    rise = table["key"] >> 24
+    x = LEFT + ((index % 128) * 256 + coord % 256).astype("i4")
+    y = TOP + ((index // 128) * 256 + coord // 256).astype("i4")
+    table["key"] = (index << 16) | coord
+    if (
+        np.any(table["key"][1:] <= table["key"][:-1])
+        or np.any(city(x, y) != (sheet == 0))
+        or np.any(alpha == 0)
+        or np.any((rise & 127) > 40)
+        or np.any((rise >= 128) & (table["night"] != 0))
+        or np.any((table["day"] | table["night"]) > 0xFFFFFF)
+    ):
+        raise ValueError("Invalid address, height or color in material plate")
+    table["day"] |= alpha << 24
+    table["night"] |= rise << 24
+    return table
+
+
+def prior(source):
+    layer = Layer()
+    for i, name in enumerate(SHEETS):
+        layer.parts[i].append(unpack(source / ("premises-" + name + ".bin"), i))
+    return layer
+
+
+def bake(source, inputs, output, selected):
+    if source.resolve() == output.resolve():
+        raise ValueError("Build in a separate directory")
+    if len(set(selected)) != len(selected) or not set(selected) <= set(SECTIONS):
+        raise ValueError("Unknown or duplicate region")
+    layer, survey = prior(source), Survey(source)
+    result = {}
+    relief = Footprints()
+    relief.restore(source, survey.sun)
+    for name in selected:
+        layer.relief = relief if name in {"jones", "southwest", "prologis"} else None
+        before = [len(parts) for parts in layer.parts]
+        report = importlib.import_module("." + name, __package__).add(
+            layer, survey, inputs / name
+        )
+        if name == "prologis":
+            from .prologis import jewel_clearance
+
+            relief.cleared(jewel_clearance(survey, inputs / name)["sun"])
+        bounds = []
+        for i, pieces in enumerate(layer.parts):
+            new = pieces[before[i] :]
+            if not new:
+                continue
+            keys = np.unique(np.concatenate(new)["key"])
+            if len(keys) == 0:
+                continue
+            x = LEFT + ((keys >> 16) % 128 * 256 + keys % 256).astype("i4")
+            y = TOP + ((keys >> 16) // 128 * 256 + (keys >> 8) % 256).astype("i4")
+            bounds.append(
+                {
+                    "sheet": SHEETS[i],
+                    "count": len(keys),
+                    "previous": int(np.isin(keys, pieces[0]["key"]).sum()),
+                    "window": [int(x.min()), int(y.min()), int(x.max()), int(y.max())],
+                    "camera": [round(x.mean() * 2 - 1280), round(y.mean() * 2 - 832)],
+                }
+            )
+        result[name] = {"survey": report, "plates": bounds}
+    output.mkdir(exist_ok=True, parents=True)
+    result["total"] = layer.finish(output)
+    if relief.raised or relief.removed or relief.cover:
+        result["relief"] = relief.write(survey.sun, output)
+    for i, sheet in enumerate(SHEETS):
+        packed = unpack(output / ("premises-" + sheet + ".bin"), i)
+        if len(packed) != result["total"][sheet]:
+            raise ValueError("Native plate did not round trip")
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    for arg in ("source", "inputs", "output"):
+        p.add_argument(arg, type=Path)
+    p.add_argument("--regions", choices=SECTIONS, nargs="+", default=SECTIONS)
+    args = p.parse_args()
+    print(
+        json.dumps(
+            bake(args.source, args.inputs, args.output, args.regions),
+            indent=2,
+            default=int,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

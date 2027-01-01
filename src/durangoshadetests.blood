@@ -1,0 +1,235 @@
+namespace projector
+
+test "Durango and southwest ground runs keep individual footprints and calibrated rises" {
+    let cells=[632i32,553,128,71,197,196,213,214,212,210]
+    assert DURANGO_OFFSETS.len()==cells.len()+1 && DURANGO_OFFSETS[0]==0
+    assert DURANGO_OFFSETS[cells.len()]==DURANGO_RUNS.len()
+    assert DURANGO_PEAK.len()==cells.len()
+    let by_height=[0i32;41]
+    for j in 0u64..cells.len() {
+        let begin=DURANGO_OFFSETS[j]
+        let end=DURANGO_OFFSETS[j+1]
+        assert begin<end && begin%4==0 && end%4==0
+        let total=0i32
+        let peak=0i32
+        for i in begin/4..end/4 {
+            let row=DURANGO_RUNS[4*i]
+            let a=DURANGO_RUNS[4*i+1]
+            let b=DURANGO_RUNS[4*i+2]
+            let h=DURANGO_RUNS[4*i+3]
+            assert ((row|a|b)&1)==0 && a<b && h>0 && h<=40
+            if 4*i>begin {
+                let last=DURANGO_RUNS[4*i-4]
+                assert row>last || (row==last && a>=DURANGO_RUNS[4*i-2])
+            }
+            let count=(b-a)/2
+            if j==0 {by_height[h.to_u64()]+=count}
+            total+=count
+            peak=std.num.max(peak,h)
+        }
+        assert total==cells[j] && peak.to_u8()==DURANGO_PEAK[j]
+    }
+    assert by_height[7]==149 && by_height[10]==337 && by_height[12]==112 && by_height[36]==34
+    assert !durango_shade_near(0,72,55) && !durango_shade_near(1,74,55)
+    assert durango_shade_near(1,71,56) && durango_shade_near(512,74,55)
+    assert !durango_shade_near(1023,70,54) && !durango_shade_near(1023,73,53)
+}
+
+test "Durango registration rejects missing or displaced and truncated records" {
+    assert durango_shade_sites([],[])==0 && !durango_shade_page([],72,55,286011472,0x2305793d)
+    let b=Vec.filled(PREMISE_FIRST+40,0u8)
+    let end=36u64+4*7112
+    std.bytes.store_u32_le_slice(mut b,end,3)
+    let p=PREMISE_FIRST+12
+    std.bytes.store_u16_le_slice(mut b,p,34687)
+    std.bytes.store_u16_le_slice(mut b,p+12,42000)
+    b[p+2]=255
+    b[p+3]=36
+    std.bytes.store_u32_le_slice(mut b,p+4,0xf2ecdc)
+    std.bytes.store_u32_le_slice(mut b,p+8,0x5a5555)
+    assert durango_shade_mark(b,-385,3463,255,36,0xf2ecdc,0x5a5555)
+    assert !durango_shade_mark(b,-386,3463,255,36,0xf2ecdc,0x5a5555)
+    assert !durango_shade_mark(b,-385,3463,255,10,0xf2ecdc,0x5a5555)
+    assert !durango_shade_mark(b,-385,3463,255,36,0xf2ecdc,0x5a5556)
+    std.bytes.store_u32_le_slice(mut b,end,4)
+    assert !durango_shade_mark(b,-385,3463,255,36,0xf2ecdc,0x5a5555)
+}
+
+test "Durango uses the regional fractional tip, tier cutoff and single strongest mask" {
+    let l=BasinLight{southwest:1,strength:80,shift:MapPin{x:0.55}}
+    let close=[0u8;16384]
+    let wide=[0u8;16384]
+    durango_shade_sweep(mut close,72,55,l,1)
+    durango_shade_sweep(mut wide,72,55,l,10)
+    assert close[44*128+38]==255 && close[44*128+39]==128 && close[44*128+40]==0
+    assert wide[44*128+38]==0 && wide[44*128+39]==0
+    assert wide[84*128+97]==255 && wide[84*128+98]==0
+    close[44*128+39]=214
+    durango_shade_sweep(mut close,72,55,l,1)
+    assert close[44*128+39]==214
+    let west=[0u8;16384]
+    l.shift.x= -1.1
+    durango_shade_sweep(mut west,72,55,l,10)
+    assert west[72*128+18]==0 && west[72*128+19]==255
+    assert west[72*128+58]==255 && west[72*128+59]==0
+}
+
+test "Tower casts out of section on both axes and leaves old packs and darkness unchanged" {
+    let l=BasinLight{durango:true,strength:100,shift:MapPin{x:2.2}}
+    let east=[0u8;16384]
+    durango_shade_sweep(mut east,73,55,l,1)
+    for v in east {assert v==0}
+    l.southwest=1
+    durango_shade_sweep(mut east,73,55,l,10)
+    assert east[72*128+3]==255 && east[72*128+4]==0
+    let south=[0u8;16384]
+    l.shift=MapPin{y:2.2}
+    durango_shade_sweep(mut south,72,56,l,1)
+    assert south[21*128+61]==255 && south[22*128+61]==0
+    let empty=[0u8;16384]
+    durango_shade_sweep(mut empty[..16383],72,55,l,1)
+    durango_shade_sweep(mut empty,70,55,l,1)
+    l.level=0
+    durango_shade_sweep(mut empty,72,55,l,1)
+    l.level=65536
+    l.strength=0
+    durango_shade_sweep(mut empty,72,55,l,1)
+    for v in empty {assert v==0}
+}
+
+test "Riley, Sunset and separate Badura buildings cast only on their registered bits" {
+    let l=BasinLight{southwest:2,strength:80,shift:MapPin{x:1.1}}
+    let a=[0u8;16384]
+    durango_shade_sweep(mut a,71,55,l,1)
+    assert a[20*128+104]==255 && a[20*128+105]==0
+    let b=[0u8;16384]
+    l.southwest=4
+    durango_shade_sweep(mut b,72,54,l,1)
+    assert b[100*128+66]==255 && b[100*128+67]==0
+    let c=[0u8;16384]
+    l.southwest=8
+    durango_shade_sweep(mut c,73,55,l,1)
+    assert c[3*128+69]==255 && c[3*128+70]==0
+    // The lower edge of the projected office is over the next page.
+    let office=durango_shade_field(73,54,l,1)
+    assert durango_shade_power(office,255*256+120,2)==80
+    assert durango_shade_power(office,255*256+120,7)==0
+    let d=[0u8;16384]
+    l.southwest=512
+    durango_shade_sweep(mut d,74,55,l,10)
+    assert d[3*128+11]==0
+    durango_shade_sweep(mut d,74,55,l,1)
+    assert d[3*128+11]==255 && d[3*128+12]==0
+}
+
+test "January Vegas sun travels over two raised Durango roofs without shading the crown or electric light" {
+    let l=BasinLight{southwest:1,strength:100,shift:solar_shift(vegas_date(1798822800000),1.0)}
+    let morning=durango_shade_field(72,55,l,1)
+    l.shift=solar_shift(vegas_date(1798844400000),1.0)
+    let afternoon=durango_shade_field(72,55,l,10)
+    assert durango_shade_power(morning,34898,10)==100 && durango_shade_power(afternoon,34898,10)==0
+    assert durango_shade_power(morning,30835,11)==0 && durango_shade_power(afternoon,30835,11)==100
+    assert durango_shade_power(morning,34687,36)==0 && durango_shade_power(afternoon,34687,36)==0
+    let old=0xba817765u32
+    let p=[0u8,0,231,10,211,223,226,0,80,70,71,0]
+    std.bytes.store_u16_le_slice(mut p,0,34898)
+    let day=solar_tone(0xe2dfd3,100)
+    assert durango_shade_coat(old,p,0,l.sky,65536,231,morning)==premises_mix(old,day,231)
+    let sky=sky_bands(36000)
+    let dusk=sun_pixel(day,night_exposure(0x474650),sky)
+    assert durango_shade_coat(old,p,0,sky,36000,231,morning)==premises_mix(old,dusk,231)
+    assert durango_shade_coat(old,p,0,sky_bands(0),0,231,morning)==premises_coat(old,p,0,sky_bands(0),0,231)
+    std.bytes.store_u32_le_slice(mut p,8,0)
+    let fading=sun_pixel(day,night_exposure(0x202134),sky)
+    assert durango_shade_coat(old,p,0,sky,36000,231,morning)==premises_mix(old,fading,(231*36000+32768)>>16)
+    p[3]=138
+    assert durango_shade_coat(old,p,0,sky,36000,231,morning)==premises_coat(old,p,0,sky,36000,231)
+}
+
+// A valid one-tile rim sheet. Distinct addresses exercise both sides of
+// the native id conversion and the area-reduced wide projection. The
+// physical pack remains private. Only these four material taps are used.
+priv fn durango_rim_fixture()->Vec<u8> {
+    let end=PREMISE_FIRST+48
+    let b=Vec.filled(end+4,0u8)
+    let header=[0x31525056u32,1798320081,1,10752,4,32768,21504,12]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut b,4*i,header[i])}
+    for id in 7112u64..PREMISE_TILES {std.bytes.store_u32_le_slice(mut b,36+4*id,4)}
+    let q=[30835u16,34687,34898,43128]
+    let z=[11u8,36,10,0]
+    let day=[0xebe7d9u32,0xf2ecdc,0xe2dfd3,0x53bec6]
+    let night=[0x4c4951u32,0x5a5555,0x474650,0x327b8c]
+    for i in 0u64..4 {
+        let p=PREMISE_FIRST+12*i
+        std.bytes.store_u16_le_slice(mut b,p,q[i])
+        b[p+2]=255
+        b[p+3]=z[i]
+        std.bytes.store_u32_le_slice(mut b,p+4,day[i])
+        std.bytes.store_u32_le_slice(mut b,p+8,night[i])
+    }
+    let crc=std.hash.crc32c(b[..end])
+    std.bytes.store_u32_le_slice(mut b,end,crc)
+    assert premises_valid(b,1) && !premises_valid(b,0)
+    b
+}
+
+test "Native rim tile uses one-based ids and only the registered day endpoint" {
+    let b=durango_rim_fixture()
+    let blank=0xb5988061u32
+    let tile=Vec.filled(65536,blank)
+    let l=BasinLight{durango:true,strength:100,shift:solar_shift(vegas_date(1798822800000),1.0)}
+    premises_tile(mut tile,b,7113,l)
+    assert tile[34898]==premises_mix(blank,0xe2dfd3,255)
+    let crown=tile[34687]
+    for i in [30835u64,34687,34898,43128] {tile[i]=blank}
+    l.southwest=DURANGO_RESORT
+    premises_tile(mut tile,b,7112,l)
+    assert tile[34898]==blank
+    premises_tile(mut tile,b,7113,l)
+    assert tile[34898]==premises_mix(blank,solar_tone(0xe2dfd3,100),255)
+    assert tile[30835]==premises_mix(blank,0xebe7d9,255)
+    assert tile[34687]==crown && tile[34899]==blank
+    tile[43128]=blank
+    l.level=0
+    l.sky=sky_bands(0)
+    premises_tile(mut tile,b,7113,l)
+    assert tile[43128]==premises_mix(blank,night_exposure(0x327b8c),255)
+}
+
+test "Wide rim uses ground epoch, power and area fade while keeping clipped and unregistered taps" {
+    let b=durango_rim_fixture()
+    let blank=0xb5988061u32
+    let dst=Vec.filled(1280*832,blank)
+    let x=72*32768+64
+    let y=55*32768+64
+    let epoch=179882280i64
+    let morning=outer_light(224,epoch,100,256,1023)
+    let at=77u64*1280+46
+    assert morning.southwest==DURANGO_RESORT && morning.strength==100
+    assert !outer_receiver([],73,55,morning)
+    assert durango_shade_near(morning.southwest,73,55) && !durango_shade_near(morning.southwest,74,55)
+    premises_wide_lit(mut dst,b,x,y,224,256,78,morning)
+    assert dst[at]==blank
+    premises_wide_lit(mut dst,b,x,y,224,256,77,morning)
+    assert dst[at]==premises_mix(blank,solar_tone(0xe2dfd3,100),83)
+    assert dst[77*1280+72]==premises_mix(blank,0xf2ecdc,83)
+    let low=outer_light(416,epoch,100,256,1023)
+    assert low.strength==50
+    premises_wide_lit(mut dst,b,x,y,416,256,0,low)
+    assert dst[41*1280+25]==premises_mix(blank,solar_tone(0xe2dfd3,50),9)
+    let afternoon=outer_light(224,179884440,100,256,1023)
+    dst[at]=blank
+    premises_wide_lit(mut dst,b,x,y,224,256,0,afternoon)
+    assert dst[at]==premises_mix(blank,0xe2dfd3,83)
+    assert dst[68*1280+65]==premises_mix(blank,solar_tone(0xebe7d9,100),83)
+    assert outer_light(224,epoch,100,256,1022).southwest==0
+    assert outer_light(224,epoch,0,256,1023).strength==0
+    assert outer_light(224,epoch,100,0,1023).strength==0
+    assert outer_light(512,epoch,100,256,1023).strength==0
+    let work=OuterExposure{}
+    let missing=outer_sun(mut dst,mut work,[],[],x,y,224,0,epoch,100,256,1023)
+    assert missing.southwest==0 && missing.strength==0
+    dst[at]=blank
+    premises_wide_lit(mut dst,b,x,y,224,256,0,missing)
+    assert dst[at]==premises_mix(blank,0xe2dfd3,83)
+}

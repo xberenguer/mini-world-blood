@@ -1,0 +1,122 @@
+namespace projector
+
+// A small registered city sheet with empty tiles between occupied ones.
+// The last tile exercises the 21st column of a nearly faded overview.
+priv fn premises_fixture()->Vec<u8> {
+    let tiles=[0u64,1,5,20,128,129,645,1664,1684]
+    // Address, coverage and rise in the first word, then day and night.
+    let records=[(0x00ff0000u32,0xff0010u32,0xffefd0u32),(0x80ff0001,0x00ff80,0),
+        (0x00dc0002,0x1b8250,0),(0x00010003,0xffffff,0x101714),
+        (0x00ff00ff,0x1042fd,0),(0x82930100,0xe19512,0),
+        (0x007f0101,0x40cc33,0x982310),(0x00ff5f5f,0xfefefe,0x334455),
+        (0x80ff8080,0xff0080,0),(0x009aff00,0x27e8ce,0x331717),
+        (0x00fefffe,0xfaffa0,0),(0x00ffffff,0x01ff40,0x1d4eff)]
+    let count=tiles.len()*records.len()
+    let end=PREMISE_FIRST+12*count
+    let b=Vec.filled(end+4,0u8)
+    let header=[0x31525056u32,1798320081,0,10752,count.to_u32(),32768,21504,12]
+    for i in 0u64..8 {std.bytes.store_u32_le_slice(mut b,4*i,header[i])}
+    let next=0u64
+    let used=0u64
+    for id in 0u64..PREMISE_TILES {
+        if next<tiles.len() && id==38*128+60+tiles[next] {
+            for (flags,day,night) in records {
+                let p=PREMISE_FIRST+12*used
+                std.bytes.store_u32_le_slice(mut b,p,flags)
+                std.bytes.store_u32_le_slice(mut b,p+4,day)
+                std.bytes.store_u32_le_slice(mut b,p+8,night)
+                used+=1
+            }
+            next+=1
+        }
+        std.bytes.store_u32_le_slice(mut b,36+4*id,used.to_u32())
+    }
+    let crc=std.hash.crc32c(b[..end])
+    std.bytes.store_u32_le_slice(mut b,end,crc)
+    assert used==count && premises_valid(b,0)
+    b
+}
+
+// Original projection and coating equations. Walk the entire fixture
+// so even an error in the optimized tile bounds is visible.
+priv fn premises_wide_reference(mut dst:[u32],b:[u8],x:i32,y:i32,n:i32,level:i32,first:i32) {
+    if n<128 || n>=512 || first>=832 {return}
+    let sky=sky_bands(level*256)
+    let strength=std.num.min(256,512-n)*128*128/(n*n)
+    for id in 0u64..PREMISE_TILES {
+        let off=32+4*id
+        for i in flow_word(b,off)..flow_word(b,off+4) {
+            let p=PREMISE_FIRST+12*i
+            let q=basin_pair(b,p).to_i32()
+            let u=(id%128).to_i32()*32768+64-x+(q%256)*128
+            let v=(id/128).to_i32()*32768+64-y+(q/256)*128
+            if u<0 || v<first*n || u>=1280*n || v>=832*n {continue}
+            let j=(v/n*1280+u/n).to_u64()
+            let alpha=(b[p+2].to_u32()*strength.to_u32()+128)/256
+            dst[j]=premises_coat(dst[j],b,p,sky,level*256,alpha)
+        }
+    }
+}
+
+test "VPR wide matches scalar clipping and ordered blends across tiles, light and fade boundaries" {
+    let b=premises_fixture()
+    let blank=0xb41358f0u32
+    let actual=Vec.filled(1280*832,blank)
+    let expected=Vec.filled(1280*832,blank)
+    for (n,light,first,dx,dy) in [(128i32,256i32,0i32,0i32,0i32),(128,256,831,192,57536),
+            (129,0,0,128,64),(160,1,1,64,0),(171,135,23,96,127),
+            (224,255,209,64,64),(256,256,0,32640,32640),(256,0,0,32640,32640),
+            (319,64,0,128,128),(384,256,0,0,0),(448,99,1,160,96),
+            (483,256,0,32704,32704),(484,256,0,32704,32704),(496,256,0,32704,32704),
+            (497,256,0,0,0),(511,0,0,0,0),(512,256,0,0,0),(160,256,832,0,0)] {
+        let x=60*32768+dx
+        let y=38*32768+dy
+        premises_wide_reference(mut expected,b,x,y,n,light,first)
+        premises_wide(mut actual,b,x,y,n,light,first)
+        if first==831 {assert actual[1280*832-1]!=blank}
+        let changed=false
+        for i in 0u64..expected.len() {
+            assert actual[i]==expected[i]
+            if actual[i]!=blank {
+                assert i>=first.to_u64()*1280 && (actual[i]>>24)==0xb4
+                changed=true
+                actual[i]=blank
+                expected[i]=blank
+            }
+        }
+        assert changed==(n<497 && first<832)
+    }
+}
+
+test "VPR weight one preserves every signed channel but can still change absolute color" {
+    for base in 0u32..256 {
+        for tint in 0u32..256 {
+            let old=base*0x010101
+            let paint=premises_channel(base,tint)*0x010101
+            assert premises_mix(old,paint,1)==old
+        }
+    }
+    assert premises_mix(0xa5000000,0xffffff,1)==0xa5010101
+}
+
+test "VPR native row and tile preserve full night receivers and retain authored lights" {
+    let b=premises_fixture()
+    let blank=0xc7375678u32
+    let row=[0xc7375678u32;5]
+    let tile=Vec.filled(65536,blank)
+    for level in [0i32,32768,65536] {
+        let sky=sky_bands(level)
+        premises_row(mut row,b,VALLEY_TILE_LEFT+60*256,VALLEY_TILE_TOP+38*256,sky,level)
+        premises_tile(mut tile,b,38*128+60+1,BasinLight{level:level,sky:sky})
+        for i in 0u64..4 {
+            let p=PREMISE_FIRST+12*i
+            let expected=premises_coat(blank,b,p,sky,level,b[p+2].to_u32())
+            assert row[i]==expected && tile[i]==expected
+            if level==0 && i==0 {assert expected!=blank}
+            if level==0 && (i==1 || i==2) {assert expected==blank}
+            row[i]=blank
+            tile[i]=blank
+        }
+        assert row[4]==blank && tile[4]==blank
+    }
+}

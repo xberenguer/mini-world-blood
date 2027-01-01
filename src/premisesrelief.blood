@@ -1,0 +1,93 @@
+namespace projector
+
+// VSC1 ties the extra caster tiles to the exact city materials. The
+// loader validates the complete list against the existing elevation and
+// four receiver flags before touching any byte. Each 8-byte entry holds
+// a tile address, the old pair, then the new pair.
+const PREMISE_RELIEF_MAX:u64=28+65536*8
+
+priv fn premises_relief_apply(mut sun:[u8],plate:u32,patch:[u8])->bool {
+    if patch.len()<36 || patch.len()>PREMISE_RELIEF_MAX ||
+        std.bytes.load_u32_le(patch,0)!=0x31435356 || flow_word(patch,4)!=1798320081 ||
+        std.bytes.load_u32_le(patch,8)!=plate || flow_word(patch,12)!=2880 ||
+        flow_word(patch,16)!=2432 || 28+8*flow_word(patch,20)!=patch.len() ||
+        std.hash.crc32c(patch[..patch.len()-4])!=std.bytes.load_u32_le(patch,patch.len()-4) ||
+        !solar_grid_matches(sun,1798320081) {return false}
+    let count=flow_word(patch,20)
+    // Removed roofs must match the complete reviewed Jewel work site.
+    // Low aperture bits bypass stale roof receivers where grade is open.
+    let removed=[0u8;1608]
+    let used=0u64
+    let next=0u64
+    for i in 0u64..count {
+        let at=24+8*i
+        let k=flow_word(patch,at)
+        if k<next || k>=2880*2432 {return false}
+        next=k+1
+        let p=32+2*k
+        if sun[p]!=patch[at+4] || sun[p+1]!=patch[at+5] ||
+                (patch[at+6]>40 && patch[at+6]!=sun[p]) ||
+                ((patch[at+7]^sun[p+1])&240)!=0 {return false}
+        if patch[at+6]<sun[p] || (patch[at+7]|sun[p+1])!=sun[p+1] {
+            if used>=removed.len() {return false}
+            for j in 0u64..8 {removed[used+j]=patch[at+j]}
+            used+=8
+        }
+    }
+    if used!=0 && (used!=removed.len() || std.hash.crc32c(removed)!=0xabbd95de) {return false}
+    for i in 0u64..count {
+        let at=24+8*i
+        let p=32+2*flow_word(patch,at)
+        sun[p]=patch[at+6]
+        sun[p+1]=patch[at+7]
+    }
+    true
+}
+
+fn premises_relief_install(mut grid:SolarGrid,inner:[u8]) needs {std.sys.Fs,std.sys.Stdio} {
+    if inner.len()<PREMISE_FIRST+4 {return}
+    let patch=try {std.sys.Fs.read_regular_bounded_nofollow("premises-relief.bin",PREMISE_RELIEF_MAX)?}
+        catch {std.sys.IoError{..}=>return}
+    let .Some(data)=move grid.data else {grid.data=.None;return}
+    let crc=std.bytes.load_u32_le(inner,inner.len()-4)
+    let changed=premises_relief_apply(mut data,crc,patch)
+    grid.data=.Some(move data)
+    if changed {
+        grid.shade=.None
+        grid.epoch= -1
+        let count=flow_word(patch,20)
+        std.sys.Stdio.eprintln("Local relief · ${count} checked solar tiles")
+    } else {
+        std.sys.Stdio.eprintln("Local relief · unmatched material or terrain, kept existing sun survey")
+    }
+}
+
+test "Block relief rejects stale, reordered, truncated or corrupt edits without changing an earlier roof" {
+    let sun=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut sun,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut sun,4,1798320081)
+    sun[33]=15
+    sun[SOLAR_BASE-1]=31
+    let patch=[0u8;44]
+    let words=[0x31435356u32,1798320081,77,2880,2432,2,0,0x0a060f00,2880*2432-1,0x10051f00]
+    for i in 0u64..words.len() {std.bytes.store_u32_le_slice(mut patch,i*4,words[i])}
+    let crc=std.hash.crc32c(patch[..40])
+    std.bytes.store_u32_le_slice(mut patch,40,crc)
+    assert !premises_relief_apply(mut sun,77,patch[..43])
+    assert !premises_relief_apply(mut sun,75,patch)
+    patch[39]=0
+    assert !premises_relief_apply(mut sun,77,patch)
+    patch[39]=16
+    for value in [0u32,2880*2432,71,2880*2432-2] {
+        std.bytes.store_u32_le_slice(mut patch,32,value)
+        let mark=std.hash.crc32c(patch[..40])
+        std.bytes.store_u32_le_slice(mut patch,40,mark)
+        assert !premises_relief_apply(mut sun,77,patch)
+        assert sun[32]==0 && sun[33]==15
+    }
+    std.bytes.store_u32_le_slice(mut patch,32,2880*2432-1)
+    std.bytes.store_u32_le_slice(mut patch,40,crc)
+    assert premises_relief_apply(mut sun,77,patch)
+    assert sun[32]==6 && sun[33]==10 && sun[SOLAR_BASE-2]==5 && sun[SOLAR_BASE-1]==16
+    assert !premises_relief_apply(mut sun,77,patch)
+}
