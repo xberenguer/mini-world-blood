@@ -61,6 +61,7 @@ SECTIONS = (
     "airfront",
     "westparks",
     "ballfields",
+    "parkingrows",
 )
 
 

@@ -367,6 +367,13 @@ Las Vegas joins 105 measured residential roofs across the east illustration boun
 
 Repeat the review of curved roof sections and the distinction between infields, warning tracks and worn turf in each city. Verify the outlines at both zoom levels, including at the edge of a survey. Keep moving aircraft, shadows, event vehicles and night fixtures independent of daytime material changes. The Las Vegas calibration covers Concourse D and 20 additional diamonds. Los Angeles needs separate local imagery and flight tests for equivalent places.
 
+### Surface lots
+
+Vegas has 21 selected lots with local aisle geometry and vegetation masks.
+Review at fields 128 and 224 in daylight, dusk and darkness. Compare LA
+frames with the previous build to catch spillover. LA still needs its own
+lot boundaries, covered parking checks and planting survey before adoption.
+
 ## Release record
 
 ### Reported views to retain

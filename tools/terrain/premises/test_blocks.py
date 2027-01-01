@@ -257,3 +257,28 @@ class DiamondTests(unittest.TestCase):
         label = np.ones((6, 6), dtype="u1")
         _, alpha = _mix((label, 0, 0, 0.6), x, y, 27574811)
         self.assertFalse(alpha.any())
+
+
+class ParkingTests(unittest.TestCase):
+    def test_aisle_and_end_clearance(self):
+        from .parkingrows import _banks
+
+        east = np.array([0.0, 1.0, 4.0, 4.0, 4.0, 4.0, 31.0])
+        north = np.array([6.0, 5.0, 0.0, 4.0, 8.6, 10.0, 5.0])
+        _, bay, stripe, spine = _banks(
+            east, north, [((0.0, 0.0), (1.0, 0.0), 30.0)], 2.8
+        )
+        self.assertEqual(bay.tolist(), [False, False, False, True, True, False, False])
+        self.assertTrue(spine[4])
+        self.assertFalse(stripe[2])
+
+    def test_cross_link_interrupts_the_row(self):
+        from .parkingrows import _banks
+
+        east = np.array([5.6, 14.0, 22.4])
+        north = np.full_like(east, 5.0)
+        lines = [((0.0, 0.0), (1.0, 0.0), 30.0), ((14.0, 0.0), (0.0, 1.0), 10.0)]
+        near, bay, stripe, _ = _banks(east, north, lines, 2.8)
+        self.assertEqual(near.tolist(), [5.0, 0.0, 5.0])
+        self.assertEqual(bay.tolist(), [True, False, True])
+        self.assertEqual(stripe.tolist(), [True, False, True])

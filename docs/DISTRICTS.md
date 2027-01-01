@@ -127,6 +127,18 @@ The [airport survey](../tools/terrain/premises/airfront.py) measures roof sectio
 
 An incremental build after Harmon takes `airfront westparks ballfields`. Provide the existing KLAS survey root for the first stage and the checked district panel directory for both sports passes. Keep the South Ranch input available to refresh its companion checksum. Verify all three lighting conditions at fields 128 and 224, including a replay over the airport. The new material records have zero night colour and reuse the underlying illuminated surfaces at night.
 
+## Town Square and surface lots
+
+Town Square (2900, 2315) has eleven separately traced surface lots around
+the shops and cinema. Ten more lots cover IKEA (−2376, 5822), Centennial
+(−14829, −3400), Craig (−4306, −7069) and school and neighbourhood sites.
+The polygons and service aisles come from OpenStreetMap contributors.
+The May and June 2024 USDA NAIP panels distinguish planted islands from
+hardscape. Existing roofs and the covered parking at Palo Verde take
+priority. Short links and aisle ends remain open. Stall spacing, paint and
+pavement tones are display estimates. This layer adds no parked vehicles,
+lamps or fixed shadows. The construction pad south of Town Square is excluded.
+
 ## Rebuilding a private survey
 
 Use a previously verified city and rim pair, the matching original terrain and an independent output directory. The [builder](../tools/terrain/premises/blocks.py) lists the survey stages in paint order. Each stage reads its named directory under the local input root. The district, valley, plaza, Prologis, Losee, southwest and Jones stages share the registered district archive. The two Centennial stages share their plan folder. The [input digests](../tools/terrain/premises/districts.txt) identify the precise observations without distributing the inputs.
