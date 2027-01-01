@@ -1,0 +1,98 @@
+namespace projector
+
+// Southern Strip, December 26 Nevada survey. All of this runs at load.
+// The original illustration and the projected survey have different
+// registration, including on opposite sides of the arena roof.
+// Locations and building parts © OpenStreetMap contributors, ODbL.
+// See docs/SOUTHNEIGHBORS.md for the local checks and elevation sources.
+
+@derive(Copy,Eq)
+enum NeighborSite {Bowl,Castle,Glass,Shrine,Sands,Jets}
+
+@derive(Copy)
+struct NeighborCut {
+    site:NeighborSite,left:i32,top:i32,w:i32,h:i32,stamp:u64
+}
+
+fn neighbor_cuts()->[NeighborCut;6] {
+    [
+        NeighborCut{site:.Bowl,left:995,top:812,w:80,h:76,stamp:0x478c0d80e3183319},
+        NeighborCut{site:.Glass,left:1233,top:895,w:80,h:74,stamp:0x25aeac7c75dc0e31},
+        NeighborCut{site:.Shrine,left:1413,top:831,w:28,h:22,stamp:0x56b7d6510083733e},
+        NeighborCut{site:.Sands,left:1671,top:934,w:56,h:44,stamp:0xed19cd68ff3b0acf},
+        NeighborCut{site:.Jets,left:1753,top:988,w:32,h:40,stamp:0x5feef8ede555a6ea},
+        // The castle adds receivers. Read all adjoining profiles first.
+        NeighborCut{site:.Castle,left:1167,top:838,w:104,h:78,stamp:0xd8580c236a37b21e}
+    ]
+}
+
+// Hash the local RFS1 geometry, including gaps and mixed edges. A
+// different roof pigment or light pass must not change ownership.
+@overflow(wrap)
+fn neighbor_stamp(heights:[u32])->u64 {
+    let h=14695981039346656037u64
+    for c in heights {h=(h^c.to_u64())*1099511628211}
+    h
+}
+
+fn neighbor_read(roof:RoofReceivers,s:NeighborCut,mut heights:[u32])->bool {
+    if roof.rows.len()!=VALLEY_H.to_u64()+1 || heights.len()!=(s.w*s.h).to_u64() {return false}
+    for y in 0i32..s.h {
+        let row=(s.top+y-NORTH_TOP).to_u64()
+        let first=roof.rows[row].to_u64()
+        let end=roof.rows[row+1].to_u64()
+        if first>end || end>roof.faces.len() {return false}
+        for i in first..end {
+            let f=roof.faces[i]
+            let x=(f&0xffffffff).to_i32()+NORTH_LEFT-s.left
+            if x>=0 && x<s.w {heights[(y*s.w+x).to_u64()]=(f>>32).to_u32()}
+        }
+    }
+    neighbor_stamp(heights)==s.stamp
+}
+
+fn neighbor_tile(x:i32,y:i32)->u64 {
+    32+2*(((y-NORTH_TOP)/2)*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()
+}
+
+fn neighbor_open(x:i32,y:i32)->u8 {
+    1u8<<(((x-NORTH_LEFT)%2)+2*((y-NORTH_TOP)%2)).to_u8()
+}
+
+fn neighbor_glaze(c:u32,paint:u32,part:u32)->u32 {
+    (c&0xff000000)|twilight(paint,c,part)
+}
+
+// SDT1 owns both hangars, including the south half of the paired shed.
+// A coincident height after quantization still belongs to the district.
+fn neighbor_eligible(site:NeighborSite,district:bool)->bool {
+    !district || (site!=.Sands && site!=.Jets)
+}
+
+fn south_neighbors_install(mut day:[u32],mut night:[u32],mut map:South)->i32 {
+    if day.len()!=1280*832 || night.len()!=day.len() || map.survey_time!=1798320081 ||
+            map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE || map.solar.survey_center ||
+            !strip_matched(map) || !yard_registered(map) || !sun_artwork(day) {return 0}
+    let count=neighbor_center(mut day,mut night)
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return count}
+    if strip_survey(sun) && std.bytes.load_u32_le(sun,8)==0x2135795e &&
+            map.solar.roofs.rows.len()==VALLEY_H.to_u64()+1 {
+        for s in neighbor_cuts() {
+            if !neighbor_eligible(s.site,map.solar.south_district) {continue}
+            let h=Vec.filled((s.w*s.h).to_u64(),0u32)
+            if !neighbor_read(map.solar.roofs,s,mut h) {continue}
+            if s.site==.Castle {
+                let n=neighbor_castle(mut map.light,mut map.dark,mut sun,mut map.solar.roofs,s,h)
+                if n>0 {
+                    map.solar.shade=.None
+                    map.solar.epoch= -1
+                }
+                count+=n
+            } else {
+                count+=neighbor_surfaces(mut map.light,s,h,sun)
+            }
+        }
+    }
+    map.solar.data=.Some(move sun)
+    count
+}

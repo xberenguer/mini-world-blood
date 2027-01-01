@@ -1,0 +1,186 @@
+namespace projector
+
+// Coordinates in tenths of one native sample at grade. Radius is
+// horizontal. Base and peak are half-sample elevations, one SUN1 unit.
+// Round and square tops are separate slices through the same profile.
+@derive(Copy)
+struct NeighborCap {
+    x:i32,y:i32,r:i32,base:i32,peak:i32,blue:bool=false,square:bool=false
+}
+
+fn neighbor_caps()->[NeighborCap;9] {
+    [
+        NeighborCap{x:12129,y:8521,r:22,base:10,peak:17},
+        NeighborCap{x:12260,y:8521,r:22,base:10,peak:17},
+        NeighborCap{x:12126,y:8623,r:19,base:10,peak:16},
+        NeighborCap{x:12260,y:8624,r:19,base:10,peak:16},
+        NeighborCap{x:12120,y:8669,r:29,base:25,peak:32,blue:true},
+        NeighborCap{x:12264,y:8671,r:29,base:25,peak:33,blue:true},
+        NeighborCap{x:12192,y:8676,r:26,base:23,peak:28,square:true},
+        NeighborCap{x:12058,y:8747,r:24,base:27,peak:35},
+        NeighborCap{x:12180,y:8774,r:22,base:31,peak:45}
+    ]
+}
+
+// Look down the ray, nearest first. Distances in twentieths of a
+// sample let the same function measure the caster directly at grade.
+fn neighbor_cap_height(cap:NeighborCap,x:i32,y:i32,project:bool)->i32 {
+    let dx=x-2*cap.x
+    if std.i32.abs(dx)>2*cap.r {return 0}
+    for step in 0i32..cap.peak-cap.base+1 {
+        let h=cap.peak-step
+        let dy=y-2*cap.y+(if project {10*h} else {0i32})
+        let radius=std.num.max(5,2*cap.r*step/(cap.peak-cap.base))
+        if cap.square {
+            if std.i32.abs(dx)<=radius && 10*std.i32.abs(dy)<=7*radius {return h}
+        } else if dx*dx+2*dy*dy<=radius*radius {return h}
+    }
+    0
+}
+
+priv fn neighbor_spires(mut sun:[u8],s:NeighborCut)->Vec<u32> {
+    let plan=Vec.filled((4*s.w*s.h).to_u64(),0u32)
+    for cap in neighbor_caps() {
+        let cx=cap.x/10
+        let cy=cap.y/10
+        for x in cx-3..cx+5 {for y in cy-3..cy+4 {
+            let tile=neighbor_tile(x,y)
+            for q in 0i32..4 {
+                let u=x*20+10*(q%2)-5
+                let v=y*20+10*(q/2)-5
+                let z=neighbor_cap_height(cap,u,v,false).to_u8()
+                if z>sun[tile] {sun[tile]=z}
+            }
+        }}
+        // A tip usually falls between the four grade samples.
+        let apex=neighbor_tile((cap.x+5)/10,(cap.y+5)/10)
+        if cap.peak.to_u8()>sun[apex] {sun[apex]=cap.peak.to_u8()}
+        for y in cy-cap.peak/2-3..cy-cap.base/2+4 {
+            for x in cx-3..cx+5 {
+                if x<s.left || x>=s.left+s.w || y<s.top || y>=s.top+s.h {continue}
+                let i=4*((y-s.top)*s.w+x-s.left)
+                for q in 0i32..4 {
+                    let u=x*20+10*(q%2)-5
+                    let v=y*20+10*(q/2)-5
+                    let h=neighbor_cap_height(cap,u,v,true)
+                    let k=(i+q).to_u64()
+                    if h==0 || (plan[k]>>24)>=h.to_u32() {continue}
+                    let roof=if cap.blue {0x4c87a6u32} else {0xb75c54u32}
+                    let metal=if h==cap.base {0xc09469u32}
+                        else if h==cap.peak {0xd0ae72} else {roof}
+                    plan[k]=(h.to_u32()<<24)|metal
+                }
+            }
+        }
+    }
+    plan
+}
+
+// Interior of relation 8086330. Stay well inside the irregular edges,
+// away from the entry water, portico, drop-off, pools and tram. Height
+// code 9 comes from the low, nearly level 16.4 m returns between wings.
+fn neighbor_deck(x:i32,y:i32)->bool {
+    if x<1185 || x>1250 || y<873 || y>905 {return false}
+    site_inside([11850i32,8900,12038,8764,12125,8764,12125,8728,
+        12317,8748,12500,8888,12485,8926,12300,9057,12030,9028],x.to_f64(),y.to_f64())
+}
+
+priv fn neighbor_membrane(x:i32,y:i32,c:u32)->u32 {
+    // Small isolated roof boxes in the gaps between the higher roofs.
+    for p in [(1201i32,881i32),(1205,883),(1205,888),(1212,883),
+              (1212,888),(1217,888),(1223,884),(1223,890),(1235,884),(1228,892)] {
+        if x==p.0 && y==p.1 {return 0xb6b4af}
+    }
+    let trim=(y==877 && x<=1228) || (x==1230 && y>=878 && y<=890) ||
+        (y==892 && x<=1217)
+    let roof=if trim {0xb4a18eu32} else {0xad9784u32}
+    if luma(c)<136 {return roof}
+    twilight(roof,c,194)
+}
+
+// The rear set is outside the measured elevation window. Retain the
+// surveyed tops and use only the coloured lids identifiable from above.
+priv fn neighbor_lid(x:i32,y:i32,h:u32)->u32 {
+    if h==0x17171717 && x>=1216 && x<=1221 && y>=897 && y<=901 {return 0xb65b54}
+    if h==0x17171717 && x>=1221 && x<=1225 && y>=893 && y<=896 {return 0xad544c}
+    if h==0x1b1b1b1b && x>=1229 && x<=1234 && y>=890 && y<=894 {return 0xb65b54}
+    if h==0x13131313 && x>=1210 && x<=1227 && y>=899 && y<=904 {return 0x6994aa}
+    0
+}
+
+priv fn neighbor_wing(x:i32,y:i32,c:u32,h:u32,eave:i32)->u32 {
+    if x>1204 && x<1235 {return c}
+    if h==0x27272727 {
+        // Service troughs run parallel to the sloping outer parapets.
+        let u=if x<1205 {x-1170} else {1267-x}
+        let d=if y<869 {10*(y-866)+7*u} else {10*(y-872)-7*u}
+        if u<4 || u>27 {return neighbor_glaze(c,0x6b8da0,72)}
+        if d>=12 && d<=32 {return neighbor_glaze(c,0x877875,81)}
+        return neighbor_glaze(c,0xe0dacf,95)
+    }
+    let v=y-eave
+    if h!=0 || v<1 || v>20 {return c}
+    let face=c&0xffffff
+    if face!=0xb5b4b9 && face!=0x8b8c96 && face!=0x626674 &&
+            face!=0xd2cccd && face!=0xb7aeb0 && face!=0x74737f {return c}
+    if v==1 {return neighbor_glaze(c,0xd9ccc0,67)}
+    if (x-1167)%5==0 {return neighbor_glaze(c,0xe4e0d3,63)}
+    if v%3==2 {return neighbor_glaze(c,0x575868,62)}
+    neighbor_glaze(c,0xdcd5cb,35)
+}
+
+fn neighbor_castle(mut day:[u32],mut night:[u32],mut sun:[u8],
+        mut roof:RoofReceivers,s:NeighborCut,old:[u32])->i32 {
+    let plan=neighbor_spires(mut sun,s)
+    let update=Vec.filled(old.len(),0xfefefefeu32)
+    let count=0i32
+    for x in s.left..s.left+s.w {
+        let eave=0i32
+        for y in s.top..s.top+s.h {
+            let i=((y-s.top)*s.w+x-s.left).to_u64()
+            let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+            let tile=neighbor_tile(x,y)
+            let bit=neighbor_open(x,y)
+            let open=(sun[tile+1]&bit)!=0
+            let h=old[i]
+            let c=day[k]
+            if neighbor_deck(x,y) && sun[tile]<9 {sun[tile]=9}
+            if h==0x27272727 {eave=y}
+            let panel=neighbor_wing(x,y,c,h,eave)
+            let lid=neighbor_lid(x,y,h)
+            if lid!=0 {panel=neighbor_glaze(c,lid,172)}
+            let next=if h==0 && !open {0xffffffffu32} else {h}
+            let paint=[panel;4]
+            let covered=false
+            let deck=h==0 && open && neighbor_deck(x,y+5) && neighbor_deck(x,y+4)
+            if deck {
+                next=0x09090909
+                paint=[neighbor_membrane(x,y,c);4]
+                covered=true
+            }
+            for j in 0u64..4 {
+                let p=plan[4*i+j]
+                if p==0 {continue}
+                let shift=8*j.to_u32()
+                let z=(next>>shift)&255
+                if (z!=255 && z>(p>>24)) || (z==255 && (p>>24)<23) {continue}
+                // Carry some of the old local reflectance through the
+                // lacquer, especially on the pale stone under each eave.
+                paint[j]=twilight(p&0xffffff,panel,if luma(panel)>190 {171} else {200})
+                next=(next&(0xffffffffu32^(255u32<<shift)))|((p>>24)<<shift)
+                covered=true
+            }
+            if covered {
+                update[i]=next
+                sun[tile+1]&=255u8^bit
+                panel=avg(avg(paint[0],paint[1]),avg(paint[2],paint[3]))
+                // Neither registered travel corridor enters this interval.
+                // Keep original lamps, trim only existing diffuse light.
+                if x>1190 && x<1234 {night[k]=east_finish(c,night[k],(panel,256)).1}
+            }
+            if panel!=c || covered {day[k]=panel;count+=1}
+        }
+    }
+    replace_roof_window(mut roof,mut update,s.left,s.top,s.w,s.h)
+    count
+}
