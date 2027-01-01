@@ -1,0 +1,117 @@
+namespace projector
+
+// Historical bulletin minutes, UTC ms. The end of a display minute is
+// not an observed reopening. No recurrence, live alert or gauge trigger.
+// Sources and reproducible approach checks in terrain/drainage/incident.py.
+const STORM_CHEYENNE:i64=1693584360000
+const STORM_RAINBOW:i64=1693621080000
+const STORM_STRANDED:i64=1796196600000
+
+@derive(Copy,Eq)
+enum StormReport { Quiet,CheyenneAll,CheyenneStuck,CheyenneAdvisory,RainbowSouth,
+    RainbowRight,JonesRepair,FlamingoRescue,CountyList,JeanReport }
+
+// Evidence for the selected calendar only. The stuck-vehicle report at
+// approximately 23:30 PST gives neither a lane nor a closure. No driver
+// ID, number of vehicles, cleanup duration or dispatch can be inferred.
+fn storm_report(selected:i64)->StormReport {
+    if selected<=0 {return .Quiet}
+    let minute=selected-selected%60000
+    match minute {
+        STORM_CHEYENNE=>.CheyenneAll,
+        1693606560000=>.JonesRepair,
+        1693607520000=>.CheyenneAdvisory,
+        1693612440000=>.RainbowRight,
+        STORM_RAINBOW=>.RainbowSouth,
+        1693690920000=>.FlamingoRescue,
+        PUEBLA_START=>.CountyList,
+        1693702200000=>.JeanReport,
+        STORM_STRANDED=>.CheyenneStuck,
+        _=>.Quiet
+    }
+}
+
+// VFO1. Pin the incoming stop, not the second signal on the far side,
+// another junction on the same road, or another file's offset. Counts
+// cover every registered stream. The existing Puebla handler owns VFO1
+// there. No change to a controller, red, turn, route or admission.
+fn storm_rim_event(r:RimRoute,at:u64,key:i64,mark:i64)->i64 {
+    if at==10466976 && r.key==1929898790 && key==393316250 && mark==225549 && r.count==3 {return STORM_CHEYENNE}
+    if at==10476012 && r.key==63666067 && key==1932614535 && mark==54598 && r.count==1 {return STORM_CHEYENNE}
+    if at==10474968 && r.key==38454978 && key==1641360649 && mark==232171 && r.count==1 {return STORM_CHEYENNE}
+    if at==10485108 && r.key==1611870736 && key==2072352312 && mark==766870 && r.count==1 {return STORM_CHEYENNE}
+    if at==10475736 && r.key==285761635 && key==641377827 && mark==134417 && r.count==2 {return STORM_RAINBOW}
+    0
+}
+
+// Return extra lookback only on the five possible routes. Include
+// downstream playback of the last affected ticket and prior leaders.
+@inline
+fn storm_rim_pad(r:RimRoute,selected:i64)->i64 {
+    if selected<STORM_CHEYENNE || selected>=STORM_RAINBOW+3600000 {return 0}
+    let start=match r.key {
+        1929898790 | 63666067 | 38454978 | 1611870736=>STORM_CHEYENNE,
+        285761635=>STORM_RAINBOW,
+        _=>0i64
+    }
+    if start==0 || selected<start || selected>=start+760000+r.length+90000*r.stops.to_i64() {return 0}
+    190000
+}
+
+// The longest registered lookback including the route tail is 3200228
+// ms. Only split the clock while scrubbing into or out of a dated hold.
+priv fn storm_window(t:i64)->bool {
+    (t>=STORM_CHEYENNE && t<STORM_CHEYENNE+3600000) ||
+        (t>=STORM_RAINBOW && t<STORM_RAINBOW+3600000) || puebla_window(t)
+}
+
+fn storm_split(phase:i64,selected:i64)->bool {
+    phase!=selected && (storm_window(phase) || storm_window(selected))
+}
+
+fn storm_selected(r:RimRoute,phase:i64,selected:i64)->bool {
+    storm_rim_pad(r,phase)>0 || storm_rim_pad(r,selected)>0 ||
+        ((puebla_window(phase) || puebla_window(selected)) && puebla_arm(r.key)>=0)
+}
+
+// Both wide passes use the same hours for the selected route. Keep
+// the original daylight, lens and camera transform from the caller.
+@inline
+fn storm_wide_clock(data:[u8],v:WideView,calendar:i64,id:u64)->WideView {
+    if calendar==0 || roadgate_book(data)!=1 || id>=(RIM_KNOTS-RIM_ROUTES)/32 ||
+            !storm_selected(rim_route(data,id),v.phase,calendar) {return v}
+    let clock=v
+    let h=calendar/3600000
+    clock.phase=calendar
+    clock.hours=[rim_hour(h-2),rim_hour(h-1),rim_hour(h),rim_hour(h+1)]
+    clock
+}
+
+// Express a release in milliseconds of available green. The ordinary
+// clocks here have 54 s closed and 41 s open per 95 s. A red contributes
+// no capacity. Project back to a permitted green after the bulletin,
+// retaining at least four fifths of ordinary separation in green time.
+// An interrupted green can cost at most one further 95 s cycle.
+priv fn storm_green(t:i64)->i64 {
+    t/95000*41000+std.num.max(0i64,t%95000-54000)
+}
+
+fn storm_rim_wait(r:RimRoute,at:u64,key:i64,mark:i64,gate:RimGate,
+        origin:i64,ordinary:i64)->i64 {
+    if gate.reserved || gate.red!=0 {return ordinary}
+    let due=origin+mark+std.num.max(0i64,ordinary)
+    if due<STORM_CHEYENNE || due>=STORM_RAINBOW+600000 {return ordinary}
+    let start=storm_rim_event(r,at,key,mark)
+    // Let an already rolling departure clear. The longest free approach
+    // ramp here is 201 * 16 ms, plus up to 365 ms of driver variation.
+    if start==0 || due<start+4000 || due>=start+600000 {return ordinary}
+    let bias=gate.offset-mark
+    let open=storm_green(start+bias)
+    // Allow 1500 ms for the rolling ramp and up to 365 ms of pace.
+    let ready=storm_green(start+62000+bias)
+    let slot=storm_green(due+bias)
+    let later=ready+(slot-open)*4/5
+    if later<=slot {return ordinary}
+    let release=later/41000*95000+54000+later%41000-bias
+    std.num.max(ordinary,release-origin-mark)
+}

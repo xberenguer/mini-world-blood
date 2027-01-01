@@ -1,6 +1,6 @@
 namespace projector
 
-// Modeled directional passages at the illustrated cuts, per local hour.
+// Fallback directional passages at the illustrated cuts, per local hour.
 // Mon–Thu, Friday, Sat/Sun. Mean of complete NDOT survey days in each
 // class, scaled jointly across directions to the 2025 annual average.
 // 0037064 (July 2023), 0030835 (April 2024, capped by 0030261), and
@@ -56,16 +56,24 @@ fn cross_hour(lane:i32,hour:i32,weekday:i32)->i32 {
 // group with its approximate arrival at the controlling cut, including
 // signal delay. Cumulative integer differences preserve fractional rates.
 fn cross_quota(start:i64,lane:i32,forced:i32,mut hours:[DispatchHour])->i32 {
+    if lane<6 || lane>11 || hours.len()==0 || start<0 {return 0}
     let lag=[22000i64,100000,237000,84000,61000,51000][(lane-6).to_u64()]
     let at=start+lag
     let d=dispatch_clock(mut hours,at)
-    let v=cross_hour(lane,if forced<0 {d.hour} else {forced},d.weekday).to_i64()
+    let (v,observed)=cross_request(lane,d,forced)
     let left=at%3600000
     let end=left+CROSS_GROUP
-    if end<=3600000 {return (v*end/3600000-v*left/3600000).to_i32()}
-    let next=dispatch_clock(mut hours,at+CROSS_GROUP)
-    let w=cross_hour(lane,if forced<0 {next.hour} else {forced},next.weekday).to_i64()
-    (v-v*left/3600000+w*(end-3600000)/3600000).to_i32()
+    let n=v*std.num.min(end,3600000i64)/3600000-v*left/3600000
+    if end>3600000 {
+        let next=dispatch_clock(mut hours,at+CROSS_GROUP)
+        let (w,measured)=cross_request(lane,next,forced)
+        n+=w*(end-3600000)/3600000
+        observed=observed || measured
+    } else if observed && v<lane_slots(lane).to_i64() {
+        n-=cross_quiet_debit(start,lane,v,left,mut hours).to_i64()
+    }
+    if !observed {return n.to_i32()}
+    cross_hour_guard(start,lane,n.to_i32(),mut hours)
 }
 
 // Preserve original drivers, including their other leg. Subtract every

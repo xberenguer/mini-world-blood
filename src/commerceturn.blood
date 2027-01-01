@@ -1,0 +1,96 @@
+namespace projector
+
+// West Cheyenne eastbound to North Commerce southbound. OSM 1025098146
+// (left, three through, right) meets 1025095423 at node 13278837556.
+// NTSB HWY22FH004, technical reconstruction pp. 4–7, and USDA NAIP
+// 126248 support a dedicated right pocket and two receiving lanes.
+// VLF1 supplies a short, independent pair of runs at this junction.
+// Keep the original ticket, paint, role, relative zoom weight and lifetime.
+const COMMERCE_IN:u64=ROADGAP_RUNS+40*156594
+const COMMERCE_OUT:u64=COMMERCE_IN+40
+const COMMERCE_BEND_MS:i64=4100
+
+// The checksum is verified by flow_read. This pair has no preceding or
+// following booking, stop delay, deck or emergency passing interval.
+fn commerce_pocket(data:[u8],at:u64)->bool {
+    if FLOW_CRC!=0x9c5231ab || (at!=COMMERCE_IN && at!=COMMERCE_OUT) || !roadgap_edition(data) {return false}
+    for k in [COMMERCE_IN,COMMERCE_OUT] {
+        if flow_word(data,k+28)!=130981 || data[k+22]!=23 || data[k+23]!=5 {return false}
+    }
+    flow_word(data,COMMERCE_IN+36)==1 && flow_word(data,COMMERCE_OUT+36)==2 &&
+        flow_word(data,COMMERCE_IN+32)==52325 && flow_word(data,COMMERCE_OUT+32)==58907
+}
+
+// Both runs already belong to the receiving tile. Only the southern
+// edge of the second cull box changes. Apply before testing the camera.
+@inline
+fn commerce_bottom(at:u64,bottom:i32)->i32 {
+    if at==COMMERCE_OUT && bottom== -2229 { -2216} else {bottom}
+}
+
+// Test the booked corner time, never the time a vehicle first came into
+// view. Reserve the first 30 s of the parallel green for the crossing.
+// No pedestrian trips are scheduled here. Each later window is shorter
+// than the smallest slot interval (2085 ms). A second driver cannot reach
+// the curve until the first has left it. See tools/check_commerce_turn.py
+// for the full-occupancy swept-body check against all adjacent streams.
+fn commerce_right(corner:i64,role:i32)->bool {
+    if role!=0 || corner<0 {return false}
+    let t=(corner+COMMERCE_BIAS)%95000
+    if !((t>=30000 && t<31800) || (t>=36900 && t<38700)) {return false}
+    // Include the nose before entry and the tail beyond the south walk.
+    t+COMMERCE_BEND_MS+1200<CHEYENNE_GREEN &&
+        commerce_hue(corner-1000,true)==0x44ffad &&
+        commerce_hue(corner+COMMERCE_BEND_MS+1200,true)==0x44ffad
+}
+
+// Reconstruct the same booked corner on either side of the run boundary.
+// The approach and departure do not need to be in the same camera crop.
+fn commerce_turn_age(at:u64,phase:i64,age:i64,role:i32)->Option<i64> {
+    if age<0 || (at!=COMMERCE_IN && at!=COMMERCE_OUT) {return .None}
+    let elapsed=if at==COMMERCE_IN {age-6582} else {age}
+    if elapsed>=10632 || (at==COMMERCE_IN && elapsed>=0) ||
+            !commerce_right(phase-elapsed,role) {return .None}
+    .Some(elapsed)
+}
+
+fn commerce_xy(e:f64,n:f64)->MapPin {
+    strip_xy(36.21797+n/111000.0, -115.14309+e/90000.0)
+}
+
+// Seconds from the original VLF1 run boundary. Smoothly decelerate in
+// the outside pocket, follow a 13.35 m arc at 5.03 m/s and accelerate
+// along the curb lane. The pavement bends 1.5 degrees east of south.
+// Distance and speed are continuous at both joins. All are estimates.
+fn commerce_curve(ms:i64)->RoadPoint {
+    let t=ms.to_f64()/1000.0
+    let angle=1.5446163880149817f64
+    let speed=13.35*angle/4.1
+    let east=1.0f64
+    let north=0.0f64
+    let e= -20.0f64
+    let n= -14.1f64
+    if ms<0 {
+        let f=t/6.582
+        e+=speed*t-(50.0-6.582*speed)*f*f
+    } else {
+        let a=angle*std.f64.min(t/4.1,1.0)
+        east=std.f64.cos(a)
+        north= -std.f64.sin(a)
+        let run=std.f64.max(0.0,t-4.1)
+        let s=run*(speed+0.65*run)
+        e+=s*east-13.35*north
+        n+=s*north+13.35*(east-1.0)
+    }
+    let p=commerce_xy(e,n)
+    let dx=0.277079*east-0.267761*north
+    let dy= -0.186376*east-0.195327*north
+    let scale=1.0/std.f64.sqrt(dx*dx+dy*dy)
+    RoadPoint{x:p.x,y:p.y,dx:dx*scale,dy:dy*scale}
+}
+
+fn commerce_indicator(ms:i64,ticket:i64)->i32 {
+    if ms< -6582 || ms>=COMMERCE_BEND_MS {return 0}
+    // Keep the existing driver cadence through the approach and corner.
+    indicator_level(ms+6582,auto_seed(ticket,3471),std.num.max( -5100,ms.to_i32()-520))
+}

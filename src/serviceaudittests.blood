@@ -1,0 +1,69 @@
+namespace projector
+
+test "Service audit keeps lower and upper midnight cuts, wrapped identities and ordinary days distinct" {
+    let day=1799136000000i64
+    let base=day/FLOW_PERIOD
+    assert service_calendar(day) && !service_calendar(day+3600000)
+    assert !service_calendar(1693551600000) && !service_calendar(1693638000000)
+    assert !service_calendar(1772956800000) && !service_calendar(1793516400000)
+    let (lo,hi)=service_cycles(day,118000,6500)
+    assert lo==base-1 && hi==base+720
+    let (first,end)=service_cycles(day,0,120000)
+    assert first==base && end==base+720
+    let seen=[0u64;64]
+    assert service_first_key(mut seen,flow_ticket(8,4095))
+    assert service_first_key(mut seen,flow_ticket(8,4096))
+    assert !service_first_key(mut seen,flow_ticket(8,8191))
+    assert service_corner(true)==50000 && service_corner(false)==81206
+}
+
+test "Service audit integrates both pulses and both fades against the native centre every millisecond" {
+    let optics=service_optics()
+    for role in [0i32,1,2,3] {
+        for ticket in [4000000001i64,4536500846,4700709210] {
+            let entry=1799135998753i64+ticket%751
+            for row in [(0u64,13480i64,0i64,13480i64),(1,14000,370,13000),
+                    (2,14600,14000,14600),(3,2405,0,2405),(3,37,1,33)] {
+                let lamp=service_exposure(mut optics,ticket,role,entry,row.0,row.1,row.2,row.3)
+                let width=std.num.min(1050i64,row.1/4).to_i32()
+                let lit=0i64
+                let power=0i64
+                for ms in row.2..row.3 {
+                    let a=if row.0&1!=0 {lamp_fade(ms.to_i32(),width)} else {256}
+                    let b=if row.0&2!=0 {lamp_fade((row.1-ms).to_i32(),width)} else {256}
+                    let raw=(flow_role_beacon(ticket,entry+ms,role)>>24).to_i64()
+                    let value=raw*std.num.min(a,b).to_i64()/256
+                    power+=value
+                    if value>0 {lit+=1}
+                }
+                assert lamp.lit==lit && lamp.power==power
+            }
+        }
+    }
+}
+
+test "Service audit counts one path across two booked sections and excludes the off-map gap" {
+    let day=1799136000000i64
+    let optics=service_optics()
+    let totals=[ServiceTotal{};4]
+    let seen=[0u64;64]
+    let all=[1000i32;768]
+    assert service_slot(mut totals,mut seen,mut optics,all,day,44,1,1,true,1,0,118000,6500,5000,41000,0,true)
+    assert service_slot(mut totals,mut seen,mut optics,all,day,44,1,2,false,1,0,136000,8000,8000,66000,0,false)
+    let starts=0i64
+    let legs=0i64
+    let mm=0i64
+    let wall=0i64
+    let extra=0i64
+    for s in totals {
+        assert s.keys==s.starts && s.starts==s.local_starts && s.wall==s.local_wall
+        assert s.mm==s.local_mm && s.lit==s.local_lit && s.lit<=s.wall
+        starts+=s.starts
+        legs+=s.legs
+        mm+=s.mm
+        wall+=s.wall
+        extra+=s.extra
+    }
+    assert starts==720 && legs==1440 && mm==720*107000
+    assert wall==720*14500 && extra==720*1500
+}

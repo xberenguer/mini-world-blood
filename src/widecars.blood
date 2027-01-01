@@ -18,6 +18,7 @@ struct WideCars {
     roads:Vec<WideSpan>=Vec.filled(0,WideSpan{id:0,a:0,b:0})
     taps:Vec<WideTap>=Vec.filled(0,WideTap{at:0,keep:0,add:0})
     tiles:[u16;88]=[0u16;88],masks:u64=0,vfr_bytes:u64=0
+    storm:i64=0
     bounds:i64= -1,tick:i64= -1,left:i32=0,top:i32=0,n:i32=0,level:i32=0,day:i32=0
 }
 
@@ -503,12 +504,13 @@ fn wide_lane_original(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSp
     let gates=[RimGate{};24]
     if r.stops>0 {rim_gates(data,r,mut gates)}
     let puebla=if puebla_window(v.phase) {puebla_arm(r.key)} else { -1i64}
+    let flooded=storm_rim_pad(r,v.phase)
     let ready=0i64
     let cheyenne=r.key==CHEYENNE_WEST || r.key==CHEYENNE_EAST
     let previous=[0i64;3]
     let close=0i64
     // Only these signed controls require every preceding ticket.
-    let controlled=puebla>=0 || r.key==ANTHEM_SOUTH || bias>=0
+    let controlled=puebla>=0 || flooded>0 || r.key==ANTHEM_SOUTH || bias>=0
     for j in 0u64..r.stops {if gates[j].red>0 {controlled=true;break}}
     let leaders=controlled || site!=RIM_STOP_NONE || wide_shared_signal(data,r)
     let ordered=controlled || r.stops!=0 || (r.count>1 && !r.exact)
@@ -516,6 +518,7 @@ fn wide_lane_original(mut taps:Vec<WideTap>,atlas:RidgeAtlas,v:WideView,s:WideSp
         else if controlled {anthem_lookback(r.key,90000*r.stops.to_i64()+26000*r.count.to_i64()+9000)}
         else if ordered {56000*r.stops.to_i64()+26000*r.count.to_i64()+9000} else {600i64}
     if puebla>=0 {pad+=70000}
+    pad+=flooded
     let handoff=sink.north.enabled && (r.key==NORTH_SOUTH_KEY || r.key==NORTH_NORTH_KEY)
     let sloan=sink.sloan.enabled && sloan_side(r.key)>=0
     if sloan {pad=2400}
@@ -660,19 +663,26 @@ fn wide_desert(mut taps:Vec<WideTap>,mut batch:RimLinkBatch,r:RidgeAtlas,v:WideV
 // registered VFO1. Never modify a baked base or sample an old output pixel.
 fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32,
         ms:i64,t:VegasTime,level:i32) {
+    wide_cars_at(mut dst,mut work,r,left,top,n,ms,ms,t,level)
+}
+
+fn wide_cars_at(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32,
+        ms:i64,selected:i64,t:VegasTime,level:i32) {
     if dst.len()!=1280*832 || ms<7200000 || level<0 || level>256 {return}
     if !wide_cars_prepare(mut work,r,left,top,n) {return}
     // Reuse the route directory, never a position sampled on an older tick.
     let now=ms
+    let calendar=if storm_split(ms,selected) {selected} else {0i64}
     let masks=wide_masks(r)
-    if work.tick!=now || work.left!=left || work.top!=top || work.n!=n ||
+    if work.tick!=now || work.storm!=calendar || work.left!=left || work.top!=top || work.n!=n ||
             work.level!=level || work.day!=t.daylight || !wide_reuse(work,r,masks) {
         work.taps.truncate(0)
         let view=wide_view(left,top,n,now,t,level,masks!=0)
         for i in work.order {
             let span=work.roads[i.to_u64()]
             if wide_asleep(mut work.gaps,r.traffic,view,span.id.to_u64()) {continue}
-            wide_lane_to(mut work.taps,r,view,span,mut work.outer)
+            let clock=storm_wide_clock(r.traffic,view,calendar,span.id.to_u64())
+            wide_lane_to(mut work.taps,r,clock,span,mut work.outer)
         }
         wide_desert(mut work.taps,mut work.incoming,r,view)
         work.masks=masks
@@ -682,6 +692,7 @@ fn wide_cars(mut dst:[u32],mut work:WideCars,r:RidgeAtlas,left:i32,top:i32,n:i32
         work.top=top
         work.n=n
         work.tick=now
+        work.storm=calendar
         work.level=level
         work.day=t.daylight
     }

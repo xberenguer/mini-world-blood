@@ -7,14 +7,14 @@ namespace projector
 // The two freight classes are confined to the unsignalled freeway.
 @derive(Copy)
 struct StreetDriver {
-    half:i32=0,room:i32=0,line:i32=0,reaction:i32=0,service:i32=0
+    half:i32=0,room:i32=0,line:i32=0,reaction:i32=0,service:i32=0,pause:i32=0
 }
 fn street_driver(trip:CarTrip)->StreetDriver {
     let factor=fleet_chassis(trip.id,trip.paint).length_factor
     let half=if factor==4 {2460i32} else if factor==5 {2200} else if factor==6 {2000} else {1550}
-    let preference=auto_seed(8843,trip.id)
-    StreetDriver{half:half,room:720+preference%2301,line:50+preference/1500,
-        reaction:auto_seed(8849,trip.id)%301,service:service_street(trip.id)}
+    let habit=driving_habit(trip.id)
+    StreetDriver{half:half,room:habit.room,line:habit.line,reaction:habit.reaction,
+        service:service_street(trip.id),pause:driving_pause(driving_history(trip))}
 }
 
 // All longitudinal distances below are in ms of free travel. Round
@@ -59,6 +59,9 @@ fn street_mark(mut q:StreetLine,b:StreetBlock,d:StreetDriver,arrival:i32,stop:Si
     let next=stop.rank==q.rank+1 && stop.crossing-q.last==b.spacing
     let held=b.respond && !turn && stop.hold>=3440 && (stop.rank==0 || next)
     let reaction=if held {service_reaction(d.service,next && q.service,d.reaction)} else {d.reaction}
+    if held && stop.rank==0 && d.service==0 {
+        reaction=std.num.min(300,reaction+d.pause)
+    }
     q.service=held && d.service!=0
     // Keep a minimum pitch for *every* remaining reservation even if
     // the first few drivers all want extra room. Never refit earlier
@@ -126,9 +129,8 @@ fn street_motion(m:QueueMark,age:i32)->(i32,i32) {
     (lost,pedal_light(reach,m.hold,m.cost-m.hold,ramp,m.launch))
 }
 
-// A driver's free pace is independent of paint, direction and frame rate.
-// Keep StreetDriver's stop preferences and the reservation layout intact.
-// The same ID reaches its maximum lead earlier or later on both trips.
+// Free preference stays with the ID across paint, direction and frame
+// rate. The available room and clock of each road constrain that wish.
 @derive(Copy)
 struct StreetRun {start:i32=0,finish:i32=0}
 @derive(Copy)
@@ -145,6 +147,51 @@ fn street_free_mark(mut free:StreetFree,m:QueueMark,age:i32) {
 
 @inline
 fn street_ease(u:f64)->f64 {u*u*u*(10.0+u*(6.0*u-15.0))}
+
+// CarTrip carries the pair, not the direction or current sign. Use the
+// two lane clocks and the metric length of each entire illustrated path.
+// (Estimated nominal mm/s, representative mph). See DRIVERHABITS.md.
+fn driving_street_clock(id:i32)->(i32,i32) {
+    if id<100000 || id>=310000 {return (0,0)}
+    match (id-100000)/30000 {
+        0=>(13659,30), 3=>(18875,45), 4=>(14252,35),
+        5=>(13345,35), 6=>(13793,35), _=>(0,0)
+    }
+}
+
+// Keep the calibrated pulse and release treatment for responders.
+// On a long free run an upper-band driver takes the lead earlier.
+// The maximum derivative of the rising ease is 1.875*rate/peak.
+fn driving_street_pace(id:i32,style:i32,start:i32,span:i32,count:i32,part:i32)->(f64,f64) {
+    let risk=style/1000
+    let peak=0.32+0.00036*(style%1000).to_f64()
+    let rate=0.008+0.000011*risk.to_f64()
+    if service_street(id)!=0 {return service_cruise(id,peak,rate)}
+    let (nominal,mph)=driving_street_clock(id)
+    let base=nominal
+    if base==0 {return (peak,rate)}
+    // The two uninterrupted Desert Inn runs each have three pulses.
+    // The steep middle bend already exceeds the reference at nominal
+    // travel. Use the fastest chord on either side, with no step at
+    // the boundaries because displacement and slope vanish there.
+    if id>=190000 && id<220000 && start==9000 && (span==99751 || span==105598) {
+        if part==1 {return (peak,0.0)}
+        if span==99751 {base=if part==0 {19562i32} else {19466}}
+        else {base=if part==0 {18548i32} else {18640}}
+    }
+    if base>=driving_limit_mmps(mph) {
+        // The Strip's own mean is already above its reference. There
+        // is no signed slack to slow the entire lane. Soften the pulse
+        // for the more cautious half and add no new acceleration.
+        return (peak,rate*std.f64.min(1.0,risk.to_f64()/500.0))
+    }
+    if count>1 && risk>=DRIVING_FAST {
+        peak=std.f64.min(peak,0.42-(risk-DRIVING_FAST).to_f64()/610.0)
+    }
+    let margin=std.num.max(0,driving_target_mmps(risk,mph)-base)
+    let cap=margin.to_f64()*peak/(1.875*base.to_f64())
+    (peak,std.f64.min(rate,cap))
+}
 
 // at is unconstrained progress in lane ms. Leave the original following
 // ledger untouched. Only spend room above its entire 280 ms blend.
@@ -163,11 +210,10 @@ fn street_cruise(at:i32,limit:i32,age:i32,id:i32,run:StreetRun,free:StreetFree)-
     let count=(span+39999)/40000
     let part=step*count/span
     let u=step.to_f64()*count.to_f64()/span.to_f64()-part.to_f64()
-    // Coprime multiplier gives distinct parameter pairs throughout
-    // the current roster. Neither dispatch index nor home flag enters.
-    let style=((id.to_i64()*381967+39133)%1000000).to_i32()
-    let (peak,rate)=service_cruise(id,0.32+0.00036*(style%1000).to_f64(),
-        0.008+0.000011*(style/1000).to_f64())
+    // Same rank and initial phase preference on the return journey.
+    let style=driving_street_style(id)
+    let (peak,rate)=driving_street_pace(id,style,run.start,span,count,part)
+    if rate==0.0 {return at}
     let phase=if u<=peak {u/peak} else {(1.0-u)/(1.0-peak)}
     // Temper successive rises on long open roads without new randomness.
     let weight=if part==0 {1.0f64} else {0.82+0.001*((style+part*73)%181).to_f64()}

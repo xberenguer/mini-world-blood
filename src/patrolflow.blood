@@ -1,0 +1,90 @@
+namespace projector
+
+// Signed milliseconds along the already-followed southbound path. The
+// two cars use the SAME nondecreasing clock around different rest points.
+// Subtracting 800 ms from the rear rest point leaves at least 7.38 source
+// samples between centres, even when both derivatives reach zero.
+priv fn patrol_progress(e:PatrolStop,t:i32)->f64 {
+    let s=t.to_f64()
+    if e.delay==0 || t<= -15800 || t>=147000 {return s}
+    if t< -4000 {
+        if !e.chase {return s}
+        // A brief check, then a six-second pickup before yielding.
+        // Higher preference increases the pickup. Even at full lift
+        // neither vehicle can move ahead of its ordinary reservation.
+        let loss=340.0+0.32*std.num.clamp(e.risk,0,999).to_f64()
+        let check=call_smooth((s+15800.0)/4400.0)
+        let pickup=call_smooth((s+11400.0)/6200.0)
+        return s-loss*check*(1.0-pickup)
+    }
+    // Integrate the velocity curves. A brake starting at -4 s reaches
+    // rest at +4 s. The 10 s acceleration begins 5 s before the delay.
+    if t<4000 {return s-8000.0*call_integral((s+4000.0)/8000.0)}
+    let u=s-e.delay.to_f64()
+    if u<= -5000.0 {return 0.0}
+    if u<5000.0 {return 10000.0*call_integral((u+5000.0)/10000.0)}
+    // Give back the lost time gradually on clear road. Ramp for twelve
+    // seconds at each end. At most 22/108 additional speed, zero debt
+    // before the southern handoff. No second booking or shifted return.
+    let x=u-5000.0
+    let run=142000.0-e.delay.to_f64()
+    let area=if x<12000.0 {12000.0*call_integral(x/12000.0)}
+        else if x>run-12000.0 {run-12000.0-12000.0*call_integral((run-x)/12000.0)}
+        else {x-6000.0}
+    u+e.delay.to_f64()*area/(run-12000.0)
+}
+
+// Enter and leave only on the outside of the outer stream. Follow the
+// same projected road normal as call_steer. The tangent follows the
+// actual path through both turns, including after a direct time seek.
+priv fn patrol_shift(q:f64)->f64 {
+    -2.66*call_smooth((q+5100.0)/4050.0)*call_smooth((5250.0-q)/4200.0)
+}
+
+priv fn patrol_pose(line:[u32],center:i32,q:f64)->RoadPoint {
+    let pace=lane_pace(2).to_f64()
+    let p=i15_pose(line,2,(center.to_f64()+q)*pace/1000000.0)
+    if q<= -5100.0 || q>=5250.0 {return p}
+    let offset=patrol_shift(q)
+    p.x+=offset*0.34927
+    p.y-=offset*0.47675
+    let turn=(patrol_shift(q+20.0)-patrol_shift(q-20.0))*1000000.0/(40.0*pace)
+    let dx=p.dx+turn*0.34927
+    let dy=p.dy-turn*0.47675
+    let scale=1.0/std.f64.sqrt(dx*dx+dy*dy)
+    p.dx=dx*scale
+    p.dy=dy*scale
+    p
+}
+
+@derive(Copy,Eq)
+struct PatrolCue {brake:i32=0,turn:i32=0,bar:i32=0}
+
+fn patrol_move(mut point:RoadPoint,line:[u32],e:PatrolStop,ticket:i64,at:i32,ms:i64)->PatrolCue {
+    if e.delay==0 || (ticket!=e.ticket && ticket!=e.ticket-1) {return PatrolCue{}}
+    let unit=ticket==e.ticket
+    let center=e.center-(if unit {800i32} else {0})
+    let t=at-center
+    if t<= -15800 || t>=147000 {return PatrolCue{}}
+    let q=patrol_progress(e,t)
+    point=patrol_pose(line,center,q)
+    let u=t-e.delay
+    let brake=lamp_fade(t+4050,1250)*(208-108*lamp_fade(t-2300,1700)/256)/256
+    brake=brake*lamp_fade(-u-4800,750)/256
+    if e.chase && t< -11400 {
+        brake=96*lamp_fade(std.num.min(t+15800,-11400-t),1450)/256
+    }
+    // The native unit already has a bar. Only the overview needs its
+    // energy. The lead car signals on the side of each move.
+    if unit {
+        let lead=if e.chase {15800i32} else {9000}
+        let bar=lamp_fade(std.num.min(t+lead,6600-u),1000)
+        return PatrolCue{brake:brake,bar:bar}
+    }
+    let period=942+e.driver%117
+    let phase=((ms+e.driver.to_i64())%period.to_i64()).to_i32()
+    let pulse=138*lamp_fade(std.num.min(phase,period-phase)-110,238)/256
+    let right=lamp_fade(std.num.min(t+7100,750-t),720)
+    let left=lamp_fade(std.num.min(u+1800,6100-u),720)
+    PatrolCue{brake:brake,turn:pulse*(right-left)/256}
+}

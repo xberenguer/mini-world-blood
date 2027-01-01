@@ -1,0 +1,84 @@
+namespace projector
+
+// Offline source exposure at the centre of a native VLF1 light bar.
+// Measure the same integer emitted by road_sample at a=b=0, before
+// ground, decks, camera clipping, zoom selection or ASCII averaging.
+@derive(Copy)
+struct ServiceFlash {lit:i64=0,power:i64=0}
+
+struct ServiceOptics {
+    waves:Vec<ServiceFlash>
+    ramps:Vec<i32>
+}
+
+// Cache one full cycle per role and duration, using the production
+// beacon itself. Prefix sums integrate long stationary queues exactly.
+fn service_optics()->ServiceOptics {
+    let ramps=Vec.filled(1051*1051,0i32)
+    for width in 1i32..=1050 {
+        for age in 0i32..=width {
+            ramps[(1051*width+age).to_u64()]=lamp_fade(age,width)
+        }
+    }
+    ServiceOptics{waves:Vec.filled(295*1761,ServiceFlash{}),ramps:move ramps}
+}
+
+priv fn service_wave(mut table:[ServiceFlash],ticket:i64,role:i32)->(u64,i64,i64) {
+    let seed=auto_seed(ticket,9471).to_i64()
+    let slot=if role==3 {194+seed%101} else {97*(role.to_i64()-1)+seed%97}
+    let period=if role==3 {2*(780+seed%101)} else {2*(572+seed%97)}
+    let base=1761*slot.to_u64()
+    if table[base+period.to_u64()].lit==0 {
+        let zero=period-seed%period
+        let sum=ServiceFlash{}
+        for i in 0i64..period {
+            let peak=(flow_role_beacon(ticket,zero+i,role)>>24).to_i64()
+            sum.power+=peak
+            if peak>0 {sum.lit+=1}
+            table[base+i.to_u64()+1]=sum
+        }
+    }
+    (base,period,seed)
+}
+
+// Only a faded end needs per-ms work. A departure's age runs forward,
+// the exit fade uses total-age, including the final positive millisecond.
+priv fn service_edge(mut sum:ServiceFlash,wave:[ServiceFlash],ramp:[i32],
+        phase:i64,period:i64,lo:i64,hi:i64,total:i64,exit:bool) {
+    if hi<=lo {return}
+    let i=((phase+lo)%period).to_u64()
+    for age in lo..hi {
+        let k=if exit {total-age} else {age}
+        let power=(wave[i+1].power-wave[i].power)*ramp[k.to_u64()].to_i64()/256
+        if power>0 {sum.lit+=1;sum.power+=power}
+        i+=1
+        if i==period.to_u64() {i=0}
+    }
+}
+
+fn service_exposure(mut optics:ServiceOptics,ticket:i64,role:i32,entry:i64,
+        flags:u64,total:i64,lo:i64,hi:i64)->ServiceFlash {
+    let sum=ServiceFlash{}
+    if role<1 || role>3 || lo<0 || hi>total || lo>=hi {return sum}
+    let (at,period,seed)=service_wave(mut optics.waves,ticket,role)
+    let wave=optics.waves[at..at+period.to_u64()+1]
+    let phase=(entry+seed)%period
+    let width=std.num.max(1i64,std.num.min(1050i64,total/4))
+    let off=1051*width.to_u64()
+    let ramp=optics.ramps[off..off+width.to_u64()+1]
+    let a=if flags&1!=0 {std.num.max(lo,width)} else {lo}
+    let b=if flags&2!=0 {std.num.min(hi,total-width)} else {hi}
+    service_edge(mut sum,wave,ramp,phase,period,lo,std.num.min(a,hi),total,false)
+    service_edge(mut sum,wave,ramp,phase,period,std.num.max(b,lo),hi,total,true)
+    if a<b {
+        let first=(phase+a)%period
+        let end=first+b-a
+        let n=end/period
+        let whole=wave[period.to_u64()]
+        let part=wave[(end%period).to_u64()]
+        let skip=wave[first.to_u64()]
+        sum.lit+=n*whole.lit+part.lit-skip.lit
+        sum.power+=n*whole.power+part.power-skip.power
+    }
+    sum
+}

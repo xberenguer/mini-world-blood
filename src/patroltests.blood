@@ -1,0 +1,183 @@
+namespace projector
+
+// Straight chords between the guard pins for isolated tests. No map,
+// private extract, service feed or extra rendering path is required.
+priv fn patrol_fixture()->[u32;2368] {
+    let line=[0u32;2368]
+    for j in 1372i32..=1518 {
+        let x=if j<1432 {44095+(j-1372)*1305/60}
+            else if j<1468 {45400+(j-1432)*791/36}
+            else {46191+(j-1468)*22}
+        let i=j.to_u64()
+        line[i]=0xffffd000u32|(x-valley_reference_x(i)).to_u32()
+    }
+    line
+}
+
+test "Patrol stop rejects missing cover clearance, altered spacing and a displaced survey" {
+    let line=patrol_fixture()
+    assert patrol_shoulder(line)
+    assert !patrol_shoulder(line[..704]) && !patrol_shoulder(line[..0])
+    for i in [1372u64,1429,1432,1468,1479,1518] {
+        let saved=line[i]
+        line[i]=saved&0xfeffffff
+        assert !patrol_shoulder(line)
+        line[i]=saved
+    }
+    line[1472]=line[1472]&0xfffbffff
+    assert !patrol_shoulder(line)
+    line[1472]=line[1472]|0x00040000
+    line[1472]=line[1472]&0xffff0fff
+    assert !patrol_shoulder(line)
+    line[1472]=line[1472]|0xd000
+    // The ordinary stop still needs the outside sample on an odd pan.
+    line[1470]=line[1470]&0xfffdffff
+    assert !patrol_shoulder(line)
+    line[1470]=line[1470]|0x00020000
+    line[1479]+=1
+    assert !patrol_shoulder(line)
+}
+
+test "Patrol stop reuses both consecutive tickets and refuses an occupied gap" {
+    let line=patrol_fixture()
+    let hours=[DispatchHour{};41]
+    let times=(215000i64,318000i64)
+    let ms=1787851167000i64
+    let e=patrol_watch(line,ms,times,true,mut hours)
+    assert e.ticket==476783228 && e.chase && e.delay==19247
+    assert e.driver==144107 && e.unit==146508 && e.risk==driving_habit(e.driver).risk
+    assert service_freeway(e.driver)==0 && service_freeway(e.unit)==1
+    let front=driver_trip(e.ticket-1,2,FirstLight{},FirstLight{},-1,mut hours)
+    let rear=driver_trip(e.ticket,2,FirstLight{},FirstLight{},-1,mut hours)
+    assert front.id==e.driver && rear.id==e.unit && rear.start-front.start==2630
+    let plain=patrol_watch(line,ms,times,false,mut hours)
+    assert !plain.chase && plain.ticket==e.ticket && plain.center<e.center
+    let normal=patrol_watch(line,1797774184000,times,true,mut hours)
+    assert normal.ticket==479429384 && normal.delay==22000 && !normal.chase
+    // Both take the booking on this date, but the next car is 2.768 s behind.
+    assert patrol_watch(line,1787591919360,times,true,mut hours)==PatrolStop{}
+    assert patrol_watch(line,ms,(0i64,85000i64),true,mut hours)==PatrolStop{}
+    assert patrol_watch(line,ms,(265000i64,272000i64),true,mut hours)==e
+    assert patrol_watch(line,ms,times,true,mut hours)==e
+    line[1470]=0
+    assert patrol_watch(line,ms,times,true,mut hours)==PatrolStop{}
+}
+
+test "Patrol stop preserves order and pays back the entire delay before the join" {
+    for delay in [16200i32,22000] {
+        for risk in [0i32,999] {
+            for chase in [false,true] {
+                let e=PatrolStop{delay:delay,risk:risk,chase:chase}
+                let t= -16000i32
+                let last=patrol_progress(e,t)
+                while t<147100 {
+                    t+=17
+                    let x=patrol_progress(e,t)
+                    let rear=patrol_progress(e,t-1515+800)-800.0
+                    assert x>=last-0.00001 && x-last<=20.5
+                    assert x>=rear+799.999 && x<=t.to_f64()+0.00001
+                    let debt=t.to_f64()-x
+                    assert delay.to_f64()+4300.0-2520.0-debt>=1779.999
+                    if t>=4000 && t<=delay-5000 {assert x==0.0}
+                    if t>=147000 {assert x==t.to_f64()}
+                    last=x
+                }
+            }
+        }
+    }
+    let fast=PatrolStop{delay:22000,risk:999,chase:true}
+    let calm=PatrolStop{delay:22000,risk:0,chase:true}
+    let pickup=patrol_progress(fast,-6200)-patrol_progress(fast,-10400)
+    assert pickup>patrol_progress(calm,-6200)-patrol_progress(calm,-10400)
+}
+
+test "Patrol stop keeps each body on the outside and leaves other bookings unchanged" {
+    let line=patrol_fixture()
+    for row in [1468i32,1479] {
+        let center=i15_road_time(line,2,row).to_i32()
+        let e=PatrolStop{ticket:55,driver:144107,unit:146508,center:center,delay:22000}
+        let a=patrol_pose(line,center,0.0)
+        let b=patrol_pose(line,center-800,0.0)
+        let dx=a.x-b.x
+        let dy=a.y-b.y
+        assert dx>0.0 && dy>0.0 && dx*dx+dy*dy>53.0
+        let unchanged=a
+        assert patrol_move(mut unchanged,line,e,56,center+6500,1787851167000)==PatrolCue{}
+        assert unchanged.x==a.x && unchanged.y==a.y
+        let parked=a
+        let cue=patrol_move(mut parked,line,e,55,center+6500,1787851167000)
+        assert parked.x==b.x && parked.y==b.y && cue.bar==256 && cue.brake>0
+        let q= -5100i32
+        while q<=5250 {
+            let p=patrol_pose(line,center,q.to_f64())
+            let road=i15_pose(line,2,(center+q).to_f64()*lane_pace(2).to_f64()/1000000.0)
+            assert p.x<=road.x && p.y>=road.y
+            assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.00001
+            assert i15_visible(line,Pan{},std.f64.round(p.x).to_i32(),std.f64.round(p.y).to_i32())
+            q+=15
+        }
+    }
+}
+
+test "Patrol stop indicator changes sides, respects fades and clips wide signals" {
+    let tile=[0u32;20480]
+    let p=RoadPoint{x:7.5,y:7.5,dx:1.0,dy:0.0}
+    patrol_indicator(mut tile,p,128,0)
+    assert tile[8*1280+9]==0
+    patrol_indicator(mut tile,p,128,256)
+    assert tile[8*1280+9]!=0 && tile[7*1280+9]==0
+    patrol_indicator(mut tile,p,-128,256)
+    assert tile[7*1280+9]!=0
+    let ms=1787851167000i64
+    let v=wide_view(-VALLEY_TILE_LEFT*128,-VALLEY_TILE_TOP*128,160,ms,vegas_date(ms),192,false)
+    let taps=Vec.with_capacity<WideTap>(32)
+    let cue=PatrolCue{bar:256}
+    v.motor.clip=WideClip{a:0,b:1280,c:0,d:832}
+    patrol_wide(mut taps,v,p,146508,cue,256)
+    assert taps.len()==0
+    v.motor.clip=WideClip{}
+    patrol_wide(mut taps,v,p,146508,cue,0)
+    assert taps.len()==0
+    patrol_wide(mut taps,v,p,146508,cue,256)
+    assert taps.len()>0
+}
+
+test "Patrol stop native pair survives odd pans with pavement and damage accounting" {
+    let line=patrol_fixture()
+    for j in 1432u64..=1518 {line[j]=line[j]&0x7ffeffff}
+    let hours=[DispatchHour{};41]
+    let ms=1787851167000i64
+    let e=patrol_watch(line,ms,(215000i64,318000i64),true,mut hours)
+    assert e.chase && e.delay>0
+    let brush=[0u32;20480]
+    let deck=CallDeck{}
+    for i in 0i32..4 {
+        let pan=Pan{x:5732+i%2,y:4548+i/2,extended:true}
+        let out=Vec.filled(1280*64,0u32)
+        let marks=[0u64;64]
+        let ahead=FreewayAhead{}
+        for ticket in e.ticket-1..=e.ticket {
+            let car=driver_trip(ticket,2,FirstLight{},FirstLight{},-1,mut hours)
+            let age=(ms-i15_contact(2).0-car.start).to_i32()
+            let at=freeway_south_follow(mut ahead,car,age,lane_pace(2),false)
+            let p=i15_pose(line,2,at.to_f64()*lane_pace(2).to_f64()/1000000.0)
+            let cue=patrol_move(mut p,line,e,ticket,at,ms)
+            let rest=patrol_pose(line,e.center-(if ticket==e.ticket {800i32} else {0}),0.0)
+            assert p.x==rest.x && p.y==rest.y && cue.brake>0
+            let x=std.f64.round(p.x-0.5*pan.x.to_f64()).to_i32()
+            let y=std.f64.round(p.y-0.5*pan.y.to_f64()).to_i32()
+            let k=(y*1280+x).to_u64()
+            let old=out[k]
+            i15_car(mut out,mut brush,line,pan,p,car,ms,155,256,
+                RoadSignal{brake:cue.brake},mut deck,mut marks)
+            assert out[k]!=old
+        }
+        for y in 0i32..64 {
+            for x in 0i32..64 {
+                if out[(y*1280+x).to_u64()]==0 {continue}
+                assert i15_visible(line,pan,x,y)
+                assert (marks[y.to_u64()]&(1u64<<(x.to_u64()/20)))!=0
+            }
+        }
+    }
+}

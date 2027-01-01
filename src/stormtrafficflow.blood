@@ -1,0 +1,110 @@
+namespace projector
+
+// VLF1. Each slot keeps its own origin cycle across every linked run.
+// The first approach can take up delay on an uninterrupted free stretch.
+// A short lane without that storage waits at its existing entry instead.
+// Indexes refer only to the registered 26 December Nevada traffic pack.
+@derive(Copy)
+struct StormArm {
+    event:i64=0,first:u64=0,gate:u64=0,cut:i64=0,spread:i64=0,count:u64=0
+}
+
+fn storm_arm(lane:i64)->StormArm {
+    match lane {
+        64916=>StormArm{event:STORM_CHEYENNE,first:80173,gate:80174,cut:0,spread:23000,count:9},
+        64919=>StormArm{event:STORM_CHEYENNE,first:80231,gate:80232,cut:0,spread:0,count:24},
+        64920=>StormArm{event:STORM_CHEYENNE,first:80233,gate:80233,cut:0,spread:0,count:22},
+        64941=>StormArm{event:STORM_CHEYENNE,first:80298,gate:80299,cut:0,spread:0,count:25},
+        64942=>StormArm{event:STORM_CHEYENNE,first:80300,gate:80300,cut:0,spread:0,count:23},
+        132831=>StormArm{event:STORM_CHEYENNE,first:159143,gate:159144,cut:0,spread:32000,count:9},
+        132836=>StormArm{event:STORM_CHEYENNE,first:159163,gate:159164,cut:0,spread:26000,count:22},
+        134683=>StormArm{event:STORM_CHEYENNE,first:161674,gate:161675,cut:0,spread:30000,count:22},
+        134685=>StormArm{event:STORM_CHEYENNE,first:161685,gate:161686,cut:0,spread:0,count:23},
+        134686=>StormArm{event:STORM_CHEYENNE,first:161687,gate:161687,cut:0,spread:0,count:26},
+        134693=>StormArm{event:STORM_CHEYENNE,first:161699,gate:161700,cut:0,spread:0,count:25},
+        134694=>StormArm{event:STORM_CHEYENNE,first:161701,gate:161701,cut:0,spread:0,count:26},
+        149130=>StormArm{event:STORM_CHEYENNE,first:181566,gate:181567,cut:0,spread:33000,count:9},
+        46795=>StormArm{event:STORM_RAINBOW,first:54706,gate:54708,cut:0,spread:40000,count:24},
+        14420=>StormArm{event:PUEBLA_START,first:16952,gate:16952,cut:18550,spread:17000,count:21},
+        140822=>StormArm{event:PUEBLA_START,first:170427,gate:170427,cut:0,spread:0,count:21},
+        156067=>StormArm{event:PUEBLA_START,first:190318,gate:190318,cut:24650,spread:23000,count:15},
+        166410=>StormArm{event:PUEBLA_START,first:207212,gate:207213,cut:28180,spread:45000,count:18},
+        _=>StormArm{}
+    }
+}
+
+@derive(Copy)
+struct StormFlow {
+    delay:i64=0,spread:i64=0,threshold:i64=0,slots:u64=0,brake:i32=0
+}
+
+// Ease to a standstill during the first 1.2 s. Traffic already committed
+// to the crossing during the first 600 ms clears. After the minute, ease
+// back to motion and recover the carried delay at 100 ms per second.
+fn storm_debt(elapsed:i64)->i64 {
+    if elapsed<=0 || elapsed>=661200 {return 0}
+    if elapsed<1200 {return elapsed*elapsed/2400}
+    if elapsed<=60000 {return elapsed-600}
+    if elapsed<61200 {
+        let tail=61200-elapsed
+        return 60000-tail*tail/2400
+    }
+    (661200-elapsed)/10
+}
+
+// A calendar scrub can be years away from the animation clock. Keep
+// every run of a participating lane on the same absolute origin cycle.
+// The three September observations are well clear of a DST transition.
+@inline
+fn storm_lane_time(data:[u8],lane:i64,t:FlowTime)->FlowTime {
+    if t.phase==t.selected || t.selected<STORM_CHEYENNE ||
+            t.selected>=PUEBLA_START+661200 {return t}
+    let start=storm_arm(lane).event
+    if start==0 || t.selected<start || t.selected>=start+661200 || !roadgap_edition(data) {return t}
+    FlowTime{phase:t.selected,selected:t.selected,offset:vegas_date(t.selected).offset.to_i64()*60000}
+}
+
+// Resolve once per selected section, before flow_lane computes its head.
+// Zero cost to unrelated clocks beyond a few comparisons. The optional
+// pack loader verifies the complete CRC before this directory is used.
+fn storm_flow(data:[u8],at:u64,lane:i64,selected:i64)->StormFlow {
+    if selected<STORM_CHEYENNE || selected>=PUEBLA_START+661200 {return StormFlow{}}
+    let arm=storm_arm(lane)
+    let dt=selected-arm.event
+    if arm.event==0 || dt<0 || dt>=661200 || !roadgap_edition(data) {return StormFlow{}}
+    let begin=ROADGAP_RUNS+40*arm.first
+    let gate=ROADGAP_RUNS+40*arm.gate
+    if at<begin || at>=ROADGAP_POINTS || (at-begin)%40!=0 ||
+            flow_word(data,at+28).to_i64()!=lane || flow_word(data,gate+28).to_i64()!=lane ||
+            data[gate+22].to_u64()!=arm.count || data[at+22].to_u64()!=arm.count {return StormFlow{}}
+    let slots=ROADGAP_SCHEDULE+12*flow_word(data,gate+24)
+    if slots+12*arm.count>data.len() {return StormFlow{}}
+    let line=rim_word(data,gate+32).to_i64()+arm.cut
+    let power=std.num.clamp(std.num.min(dt,61200-dt),0i64,1200i64)*256/1200
+    StormFlow{delay:storm_debt(dt),spread:if at==begin {arm.spread} else {0},
+        threshold:arm.event+600-line,slots:slots,brake:power.to_i32()}
+}
+
+// Select the whole journey by its original arrival at the approach.
+// Invert a linear change of clock on the free portion, then translate
+// every remaining run by exactly the same delay. Do not clamp a group
+// of distinct vehicles to one point or restart a ticket at a join.
+fn storm_age(data:[u8],s:StormFlow,turn:i64,j:u64,age:i64)->i64 {
+    if s.delay==0 || age<0 {return age}
+    let bound=turn*FLOW_PERIOD+flow_word(data,s.slots+12*j).to_i64()
+    if bound<=s.threshold {return age}
+    if s.spread>0 && age<s.spread+s.delay {
+        // Leave the first eight tenths at ordinary speed so a leading
+        // body clears the preceding section before this curve begins.
+        if age<=800 {return age}
+        let span=s.spread-800
+        return 800+(age-800)*span/(span+s.delay)
+    }
+    age-s.delay
+}
+
+fn storm_brake(s:StormFlow,age:i64,raw:i64,brake:i32)->i32 {
+    if age>=raw || s.brake==0 {return brake}
+    let power=if s.spread>age {s.brake*age.to_i32()/s.spread.to_i32()} else {s.brake}
+    std.num.max(brake,power)
+}

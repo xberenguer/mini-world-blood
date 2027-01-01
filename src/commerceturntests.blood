@@ -1,0 +1,121 @@
+namespace projector
+
+test "Commerce right reserves two late green windows and excludes every service role" {
+    let base=1798592487151i64-30151
+    let open=0i32
+    for ms in 0i64..95000 {
+        let at=base+ms
+        if !commerce_right(at,0) {continue}
+        open+=1
+        assert ms>=30000 && ms<38700
+        assert commerce_hue(at-1000,true)==0x44ffad
+        assert commerce_hue(at+5300,true)==0x44ffad
+        assert commerce_hue(at,false)==0xff3231
+    }
+    assert open==3600 && !commerce_right(base+31800,0) && !commerce_right(base+36899,0)
+    for role in [1i32,2,3] {assert !commerce_right(base+37118,role)}
+    assert !commerce_pocket([],COMMERCE_IN) && !commerce_pocket([],COMMERCE_OUT)
+    assert !commerce_pocket([],COMMERCE_IN-40)
+}
+
+test "Commerce right keeps the same ticket at the approach and exit at dusk and overnight" {
+    for row in [(1798592487151i64,28244i64,12i64,4536500846i64),
+            (1798592494118,35211,15,4536500849),(1798539192935,14028,6,4536498820)] {
+        let cycle=(row.0-58907-row.1)/FLOW_PERIOD
+        let token=23*cycle+row.2
+        let entry=cycle*FLOW_PERIOD+52325+row.1
+        let ticket=flow_ticket(130981,token)
+        let t=FlowTime{phase:entry,selected:entry,offset: -28800000}
+        assert entry+6582==row.0 && ticket==row.3
+        assert auto_seed(token,130981)%1000<flow_attendance(t,cycle,5)
+        let role=flow_service(ticket)
+        let .Some(early)=commerce_turn_age(COMMERCE_IN,entry+6581,6581,role) else {assert false;return}
+        let .Some(late)=commerce_turn_age(COMMERCE_OUT,row.0+7100,7100,role) else {assert false;return}
+        assert early== -1 && late==7100
+        assert commerce_turn_age(COMMERCE_IN,row.0,6582,role) is .None
+        assert commerce_turn_age(COMMERCE_OUT,row.0+10632,10632,role) is .None
+        assert !commerce_right(row.0-2100,0)
+    }
+    assert flow_service(4536498856)==3 && !commerce_right(1798582138907,flow_service(4536498856))
+    assert flow_weight(flow_scale(128),9582)==256 && flow_weight(flow_scale(160),9582)>0
+}
+
+test "Commerce right stays in the registered tile and clears the bend before its follower" {
+    assert commerce_bottom(COMMERCE_IN, -2216)== -2216
+    assert commerce_bottom(COMMERCE_OUT, -2229)== -2216
+    assert commerce_bottom(COMMERCE_OUT+40, -2229)== -2229
+    let before=commerce_curve( -6582)
+    for i in -6581i64..10632 {
+        let p=commerce_curve(i)
+        let dx=p.x-before.x
+        let dy=p.y-before.y
+        let d2=valley_road_dot(dx,dy,dx,dy)
+        assert d2>0.000024 && d2<0.00019 && p.dx>0.0
+        assert before.dx*p.dx+before.dy*p.dy>0.99999
+        assert p.x> -1536.0 && p.x< -1482.0 && p.y> -2253.0 && p.y< -2216.0
+        if i<0 {assert p.x< -1514.0 && p.y> -2230.0}
+        else {assert p.x> -1515.0}
+        if i>= -1481 {
+            let follow=commerce_curve(i-5101)
+            let u=p.x-follow.x
+            let v=p.y-follow.y
+            assert valley_road_dot(u,v,u,v)>400.0
+        }
+        before=p
+    }
+    assert commerce_curve( -1).dy<0.0 && commerce_curve(4100).dy>0.0
+    assert rim_in_box(commerce_curve(7600),MapBox{left: -1502,right: -1498,top: -2225,bottom: -2221})
+}
+
+test "Commerce curb lane needs the registered road and keeps ground coverage on both lenses" {
+    let raw=Vec.filled(RIDGE_ROAD_SIZE,0u8)
+    let offset=VALLEY_ROAD_DATA+12*27553
+    let stroke=[3624u16,5929,1943,4765,74]
+    for i in 0u64..stroke.len() {std.bytes.store_u16_le_slice(mut raw,offset+2*i,stroke[i])}
+    raw[offset+10]=4
+    raw[offset+11]=8
+    let asphalt=Vec.filled(65536,0u32)
+    let coverage=Vec.filled(65536,0u8)
+    let lane=81u64*256+36
+    commerce_pavement(mut asphalt,raw, -1536, -2304,256,256,[],mut coverage)
+    std.bytes.store_u32_le_slice(mut raw,RIDGE_ROAD_SIZE-4,0x58053670)
+    commerce_pavement(mut asphalt,raw, -1792, -2304,256,256,[],mut coverage)
+    raw[offset+11]=24
+    commerce_pavement(mut asphalt,raw, -1536, -2304,256,256,[],mut coverage)
+    assert coverage[lane]==0 && asphalt[lane]==0
+    raw[offset+11]=8
+    commerce_pavement(mut asphalt,raw, -1536, -2304,256,256,[],mut coverage)
+    let day=asphalt[lane]
+    assert coverage[lane]>=64 && coverage[lane]<=127 && coverage[75*256+25]>=64
+    assert coverage[87*256+25]==0 && day!=0
+    commerce_pavement(mut asphalt,raw, -1536, -2304,0,125,[],mut coverage)
+    assert luma(asphalt[lane])<luma(day) && asphalt[87*256+25]==0
+}
+
+test "Commerce right lamps stay on the vehicle and cancel on both lenses" {
+    let ticket=4536500846i64
+    assert commerce_indicator( -3000,ticket)==256 && commerce_indicator( -2000,ticket)==0
+    assert commerce_indicator(4100,ticket)==0
+    let car=SouthCar{ticket:ticket,paint:9252,body:.Personal,valley:true}
+    for day in [0i32,256] {
+        let p=commerce_curve(0)
+        let lens=MotorLens{n:160,day:day,level:day,area:0.64,clip:WideClip{}}
+        let taps=Vec.with_capacity<WideTap>(64)
+        car.right_pulse=0
+        motor_mark(mut taps,lens,12000,16000,p,car,256)
+        let dark=taps.len()
+        let ordinary=road_ink(car, -9,day,true)
+        taps.truncate(0)
+        car.right_pulse=commerce_indicator(0,ticket)
+        motor_mark(mut taps,lens,12000,16000,p,car,256)
+        assert taps.len()>dark && car.beacon==0
+        let lit=road_ink(car, -9,day,true)
+        assert ordinary.right_lamp==0 && lit.right_lamp>0
+        for side in [ -11i32,5] {
+            let (nose,back)=road_ends( -13,side,15)
+            let a=road_sample(0,ordinary, -13,side,side*side,nose,back,day,256)
+            let b=road_sample(0,lit, -13,side,side*side,nose,back,day,256)
+            assert (a!=b)==(side>0)
+        }
+    }
+}

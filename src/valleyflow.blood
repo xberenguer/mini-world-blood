@@ -157,12 +157,15 @@ fn flow_weight(s:FlowScale,key:i32)->i32 {
     (s.gain*(2*(s.edge+s.band-key)-1)+2*s.band)/(4*s.band)
 }
 
-fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,t:FlowTime,weight:i32) {
+fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,base_time:FlowTime,weight:i32) {
     let count=data[at+22].to_u64()
     let rank=data[at+23].to_i32()
     let slots=ix.slots+12*flow_word(data,at+24)
     let lane=flow_word(data,at+28).to_i64()
     let flags=flow_word(data,at+36)
+    let t=storm_lane_time(data,lane,base_time)
+    let rain=storm_flow(data,at,lane,t.selected)
+    let pocket=lane==130981 && commerce_pocket(data,at)
     let local=t.phase-rim_word(data,at+32).to_i64()
     let cycle=local/FLOW_PERIOD
     if local<0 && local%FLOW_PERIOD!=0 {cycle-=1}
@@ -188,13 +191,15 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
     // first expired tail is encountered. No sweep of absent road users.
     while until<=2147483647 {
         let pos=slots+12*j
-        let age=until-flow_word(data,pos).to_i64()
+        let raw=until-flow_word(data,pos).to_i64()
         let total=flow_word(data,pos+4).to_i64()
-        if age>=total {break}
+        if raw>=total+rain.delay {break}
+        let age=if rain.delay==0 {raw} else {storm_age(data,rain,turn,j,raw)}
         let token=turn*count.to_i64()+j.to_i64()
         let ticket=flow_ticket(lane,token)
         let choice=auto_seed(token,lane.to_i32())
-        if choice%1000<flow_attendance(t,turn,rank) && !flow_closed(flags,t,age,total,choice) {
+        if (rain.delay==0 || (age>=0 && age<total)) &&
+                choice%1000<flow_attendance(t,turn,rank) && !flow_closed(flags,t,age,total,choice) {
             let back=roadgap_back(data,pos,span,total,flow_word(data,pos+8).to_i64())
             let motion=flow_motion(age,span,total,back)
             let role=flow_service(ticket)
@@ -213,7 +218,18 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
                 }
             }
             let (step,stop)=motion
+            if rain.brake!=0 {stop=storm_brake(rain,age,raw,stop)}
             let pose=home_point(data,leg,step)
+            let pulse=0i32
+            if pocket && commerce_turn_age(at,t.phase,age,role) is .Some(elapsed) {
+                // Ground-level curve. Do not carry a deck key from the
+                // straight chord into a different receiving lane.
+                pose=HomePose{p:commerce_curve(elapsed)}
+                pulse=commerce_indicator(elapsed,ticket)
+                if elapsed<400 {
+                    stop=std.num.max(stop,lamp_fade(400-elapsed.to_i32(),900)*3/5)
+                }
+            }
             if rim_in_box(pose.p,box) {
                 let ramp=std.num.max(1i64,std.num.min(1050i64,total/4)).to_i32()
                 let a=if flags&1!=0 && age<1050 {lamp_fade(age.to_i32(),ramp)} else {256}
@@ -226,7 +242,8 @@ fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,
                 pose.brake=stop
                 if pose.fade>0 {
                     let car=SouthCar{ticket:ticket,paint:auto_seed(ticket,7449)/100,
-                        body:.Personal,brake:stop,valley:true,beacon:flow_role_beacon(ticket,t.phase,role)}
+                        body:.Personal,brake:stop,valley:true,beacon:flow_role_beacon(ticket,t.phase,role),
+                        right_pulse:pulse}
                     cars.push(HomeVehicle{pose:pose,car:car})
                 }
             }
@@ -272,7 +289,7 @@ fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selecte
                 let l=rim_word(data,at)
                 let a=rim_word(data,at+4)
                 if l>=box.right || a>=box.bottom || rim_word(data,at+8)<box.left ||
-                        rim_word(data,at+12)<box.top {continue}
+                        commerce_bottom(at,rim_word(data,at+12))<box.top {continue}
                 // First cell of the clipped box owns a road crossing
                 // multiple tiles. The side of entry never changes its ID.
                 if x>x0 && l<VALLEY_TILE_LEFT+x*256 || y>y0 && a<VALLEY_TILE_TOP+y*256 {continue}

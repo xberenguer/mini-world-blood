@@ -1,0 +1,154 @@
+namespace projector
+
+// At each end of an arrival interval look up the station independently.
+// Forced-hour inspection and unobserved dates use the old class profile.
+// Keep a measured zero distinct from an absent survey.
+fn cross_request(lane:i32,d:VegasTime,forced:i32)->(i64,bool) {
+    if forced<0 {
+        let n=cross_observed(lane,d)
+        if n>=0 {return (n.to_i64(),true)}
+    }
+    let hour=if forced<0 {d.hour} else {forced}
+    if hour<0 || hour>=24 {return (0i64,false)}
+    (cross_hour(lane,hour,d.weekday).to_i64(),false)
+}
+
+// All lengths below are in the through car's free-travel milliseconds.
+// See cross_follow, cross_green and the registered gate checks in the
+// tests. Reserve both easing radii and the worst restart jitter.
+const CROSS_HOUR_GAP:i64=1650
+const CROSS_HOUR_PITCH:i32=697
+const CROSS_HOUR_MERGE:i32=18703
+const CROSS_HOUR_ENTRY:i32=4855
+const CROSS_HOUR_SPARSE:i32=33
+
+priv fn cross_green_slots(open:i64)->i64 {
+    std.num.max(0i64,open-2*BOULEVARD_RAMP.to_i64()-590)/CROSS_HOUR_GAP
+}
+
+priv fn cross_flamingo_slots(t:i64,west:bool)->i64 {
+    let w=signal_window(4,t)
+    let close=if w.plan==2 {80500i64} else if w.plan==1 {70400i64} else {65600i64}
+    let slots=cross_green_slots(close-flamingo_start(w,west))
+    // A short transition cycle earns no extra sustained capacity.
+    let cycle=std.num.max(w.cycle,140000i64+w.plan.to_i64()*20000)
+    if !west {return 2*(CROSS_GROUP*slots/cycle)}
+    // Two arrivals per discharge until the second queue would extend
+    // back from the taper into the 6.2 s downstream box at signal 18.
+    let pocket=(CROSS_HOUR_MERGE-6200)/CROSS_HOUR_PITCH
+    CROSS_GROUP*(slots+std.num.min(slots,pocket.to_i64()))/cycle
+}
+
+// Southbound Paradise has one short approach before signal 7. With n
+// parked positions the next follower must arrive after the worst red,
+// restart and n headways, even with 630 thousandths of slot jitter.
+priv fn cross_entry_limit(n:i64)->i64 {
+    let wait=25500i64+2*BOULEVARD_RAMP.to_i64()+590+n*CROSS_HOUR_GAP
+    CROSS_GROUP*(1000*n-630)/(1000*wait)
+}
+
+fn cross_hour_capacity(start:i64,lane:i32)->i32 {
+    if lane<6 || lane>11 {return 0}
+    // Only spare through ranks. Do not spend a turning, linked, bus
+    // or shared centre position. Each ID block has 256 entries.
+    if lane<8 {return std.num.min(255i64,2*(CROSS_GROUP/CROSS_HOUR_GAP)).to_i32()}
+    if lane<10 {
+        let west=lane==9
+        // Secondary junctions include the single exit rank in the west
+        // and two ranks at the opposed eastern-edge light (signal 19).
+        let local=CROSS_GROUP*cross_green_slots(48500)/74000
+        let edge=2*(CROSS_GROUP*cross_green_slots(34000)/74000)
+        let count=std.num.min(edge,if west {local} else {2*local})
+        for j in 0i64..3 {
+            count=std.num.min(count,cross_flamingo_slots(start+j*CROSS_GROUP,west))
+        }
+        return count.to_i32()
+    }
+    // The opposed phase at 20 admits one rank for 28 of each 74 s.
+    let edge=CROSS_GROUP*cross_green_slots(28000)/74000
+    if lane==11 {return edge.to_i32()}
+    // Eight positions fit only when the actual seven pitches fit.
+    std.num.min(edge,cross_entry_limit(8)).to_i32()
+}
+
+// An eighth position needs 7 intervals. Even 7*697 can overrun the
+// entry by 24 ms. Check each run of four pitch draws, charging the
+// remaining three at their worst. This also covers group boundaries.
+// If four fall in a sparse group instead, even the fastest adjacent
+// group leaves enough time for discharge (docs/ARTERIALS.md).
+priv fn cross_entry_fits(start:i64,count:i32)->bool {
+    let group=start/CROSS_GROUP
+    let recent=[0i32;4]
+    let span=0i32
+    for j in 0i32..count {
+        // Same lane-10 reservation ID, slot jitter and parked pitch as
+        // cross_reserve and cross_follow. No ticket or queue is modified.
+        let id=10000000+(group%4096).to_i32()*2048+4*256+j
+        let jitter=auto_seed(group,id)%631+180
+        let at=start+((1000*j+jitter)*225/count).to_i64()
+        let i=(j%4).to_u64()
+        span-=recent[i]
+        recent[i]=658+auto_seed(at,id)%40
+        span+=recent[i]
+        if span+3*CROSS_HOUR_PITCH>CROSS_HOUR_ENTRY {return false}
+    }
+    true
+}
+
+priv fn cross_path_lights(lane:i32,path:[i32])->(FirstLight,FirstLight) {
+    (first_light(path,lane),first_light(path,lane^1))
+}
+
+priv fn cross_hour_lights(lane:i32)->(FirstLight,FirstLight) {
+    if lane<8 {return cross_path_lights(lane,north_path())}
+    if lane<10 {return cross_path_lights(lane,flamingo_path())}
+    cross_path_lights(lane,east_path())
+}
+
+// In a quiet hour the roster can exceed one group's allotment even
+// with space in its neighbours. Balance at most four complete groups
+// in the same direction and observed hour. Exclude the mixed boundary.
+// A group can only give up spare places, never gain traffic or lose a
+// booked driver. All counts use the same absolute tickets on a seek.
+fn cross_quiet_debit(start:i64,lane:i32,rate:i64,left:i64,mut hours:[DispatchHour])->i32 {
+    let (a,b)=cross_hour_lights(lane)
+    let slot=left/CROSS_GROUP%4
+    let room=0i32
+    let spare=0i32
+    let prior=0i32
+    let own=0i32
+    for i in 0i64..4 {
+        let shift=(i-slot)*CROSS_GROUP
+        let at=left+shift
+        if at+CROSS_GROUP>3600000 {break}
+        let quota=(rate*(at+CROSS_GROUP)/3600000-rate*at/3600000).to_i32()
+        let linked=cross_linked(start+shift,lane,-1,a,b,mut hours)
+        let seats=std.num.max(0,quota-linked)
+        if i==slot {prior=spare;own=seats}
+        room+=quota-linked
+        spare+=seats
+    }
+    if own==0 || room>=spare {return 0}
+    if room<=0 {return own}
+    // Cumulative differences conserve the residual, without crediting
+    // a busy group's excess to more than one neighbour.
+    own-((prior+own)*room/spare-prior*room/spare)
+}
+
+// cross_reserve debits its own linked count once. Only look it up again
+// for a potentially binding limit, using exactly the same eligibility,
+// clock and first lights. This function returns a TOTAL, never a second
+// stream of cars. Existing closures and per-rank reservations still win.
+fn cross_hour_guard(start:i64,lane:i32,request:i32,mut hours:[DispatchHour])->i32 {
+    if lane<6 || lane>11 || request<=0 || hours.len()==0 || start<0 {return 0}
+    let cap=cross_hour_capacity(start,lane)
+    if request<=cap && (lane!=10 || request<=CROSS_HOUR_SPARSE) {return request}
+    let (a,b)=cross_hour_lights(lane)
+    let linked=cross_linked(start,lane,-1,a,b,mut hours)
+    if request<=linked {return request}
+    let extra=std.num.min(request-linked,cap)
+    if lane==10 {
+        while extra>CROSS_HOUR_SPARSE && !cross_entry_fits(start,extra) {extra-=1}
+    }
+    linked+extra
+}

@@ -1,0 +1,264 @@
+namespace projector
+
+// Offline only. VFO1 has 41,663 route rows. VLF1 owns the additional
+// lane tickets and their service role. Never add the two populations.
+// Calendar-day counts use physical entries, not the containing 120 s
+// clock origin. A lane start, a section and a ticket have different units.
+const SERVICE_DAY_MS:i64=86400000
+
+@derive(Copy)
+struct ServiceTotal {
+    starts:i64=0,keys:i64=0,legs:i64=0,mm:i64=0,booked:i64=0,extra:i64=0,delayed:i64=0
+    wall:i64=0,lit:i64=0,power:i64=0
+    local_starts:i64=0,local_mm:i64=0,local_wall:i64=0,local_lit:i64=0
+}
+
+// The stable key has only twelve lane-local bits. Count a second
+// occurrence as a booking but never as another distinct identifier.
+priv fn service_first_key(mut seen:[u64],ticket:i64)->bool {
+    let word=((ticket%4096)/64).to_u64()
+    let bit=1u64<<(ticket%64).to_u64()
+    if seen[word]&bit!=0 {return false}
+    seen[word]|=bit
+    true
+}
+
+priv fn service_distance(data:[u8],first:u64,last:u64)->i64 {
+    let p=first
+    let length=0.0f64
+    while p<last {
+        let x=(rim_word(data,p+12)-rim_word(data,p)).to_f64()/64.0
+        let y=(rim_word(data,p+16)-rim_word(data,p+4)).to_f64()/64.0
+        length+=std.f64.sqrt(valley_road_dot(x,y,x,y))
+        p+=12
+    }
+    std.f64.round(length*1000.0).to_i64()
+}
+
+// The alternative path reuses both tickets' section clocks. Integrate
+// the actual projected curve once, not a chord through the corner.
+priv fn service_corner(inbound:bool)->i64 {
+    let t=if inbound { -6582i64} else {0}
+    let end=if inbound {0i64} else {10632}
+    let p=commerce_curve(t)
+    let metres=0.0f64
+    while t<end {
+        t=std.num.min(end,t+5)
+        let q=commerce_curve(t)
+        let x=q.x-p.x
+        let y=q.y-p.y
+        metres+=std.f64.sqrt(valley_road_dot(x,y,x,y))
+        p=q
+    }
+    std.f64.round(metres*1000.0).to_i64()
+}
+
+// First cycle whose exit is strictly after the lower bound and the
+// exclusive upper bound on entries. A long occupied queue can extend
+// across several old cycles, including the previous calendar date.
+priv fn service_cycles(day:i64,offset:i64,total:i64)->(i64,i64) {
+    ((day-offset-total)/FLOW_PERIOD+1,(day+SERVICE_DAY_MS-offset-1)/FLOW_PERIOD+1)
+}
+
+priv fn service_slot(mut totals:[ServiceTotal],mut seen:[u64],mut optics:ServiceOptics,
+        rates:[i32],day:i64,lane:i64,rank:i32,flags:u64,initial:bool,
+        count:i64,j:i64,offset:i64,total:i64,span:i64,mm:i64,corner:i64,inbound:bool)->bool {
+    let (lo,hi)=service_cycles(day,offset,total)
+    let base=day/FLOW_PERIOD-40
+    if lo<base || hi>base+768 || total<span {return false}
+    let picks=[0i64;4]
+    let turned=0i64
+    for cycle in lo..hi {
+        let token=cycle*count+j
+        let choice=auto_seed(token,lane.to_i32())
+        if choice%1000>=rates[(cycle-base).to_u64()] {continue}
+        let entry=cycle*FLOW_PERIOD+offset
+        if flags>=4 {
+            let t=FlowTime{phase:entry,selected:entry,offset:0}
+            if flow_closed(flags,t,0,total,choice) {continue}
+        }
+        let ticket=flow_ticket(lane,token)
+        let role=flow_service(ticket)
+        if role<0 || role>3 {return false}
+        let k=role.to_u64()
+        if entry>=day {
+            picks[k]+=1
+            if initial {
+                totals[k].starts+=1
+                if rank==1 {totals[k].local_starts+=1}
+                if service_first_key(mut seen,ticket) {totals[k].keys+=1}
+            }
+            if corner>0 && commerce_right(entry+(if inbound {6582i64} else {0}),role) {turned+=1}
+        }
+        // Clip occupied time to the day, retaining in-progress arrivals
+        // from yesterday. Off-map excursions have no row to integrate.
+        let a=std.num.max(0i64,day-entry)
+        let b=std.num.min(total,day+SERVICE_DAY_MS-entry)
+        totals[k].wall+=b-a
+        if rank==1 {totals[k].local_wall+=b-a}
+        if role!=0 {
+            let light=service_exposure(mut optics,ticket,role,entry,flags,total,a,b)
+            totals[k].lit+=light.lit
+            totals[k].power+=light.power
+            if rank==1 {totals[k].local_lit+=light.lit}
+        }
+    }
+    // Distance and extra time belong to complete legs starting today.
+    // Setbacks and response ramps redistribute, but never change, the
+    // section duration and distance travelled by an admitted driver.
+    for k in 0u64..4 {
+        let n=picks[k]
+        if n==0 {continue}
+        totals[k].legs+=n
+        totals[k].mm+=n*mm
+        totals[k].booked+=n*total
+        totals[k].extra+=n*(total-span)
+        if total>span {totals[k].delayed+=n}
+        if rank==1 {totals[k].local_mm+=n*mm}
+    }
+    totals[0].mm+=turned*(corner-mm)
+    true
+}
+
+priv fn service_calendar(day:i64)->bool {
+    if day%3600000!=0 {return false}
+    let date=vegas_date(day)
+    if date.hour!=0 || vegas_date(day-7200000).offset!=date.offset ||
+            vegas_date(day+SERVICE_DAY_MS).offset!=date.offset {return false}
+    // Historical flood levers change passage time, unlike normal signal
+    // and response scheduling. Do not return a dry count for those dates.
+    day+SERVICE_DAY_MS<=STORM_CHEYENNE || day>=PUEBLA_START+661200
+}
+
+priv fn service_scan(mut totals:[ServiceTotal],mut optics:ServiceOptics,data:[u8],day:i64)->bool {
+    if !service_calendar(day) || !roadgap_edition(data) {return false}
+    let rates=[0i32;5376]
+    let t=FlowTime{phase:day,selected:day,offset:vegas_date(day).offset.to_i64()*60000}
+    for rank in 1i32..=7 {
+        for c in 0i64..768 {
+            let k=768*(rank-1).to_u64()+c.to_u64()
+            rates[k]=flow_attendance(t,day/FLOW_PERIOD-40+c,rank)
+        }
+    }
+    let seen=[0u64;64]
+    let prior=0i64
+    let count=0i64
+    let slots=flow_word(data,32)
+    let points=flow_word(data,28)
+    for i in 0u64..flow_word(data,56) {
+        let at=ROADGAP_RUNS+40*i
+        let lane=flow_word(data,at+28).to_i64()
+        let initial=lane!=prior
+        let n=data[at+22].to_i64()
+        if initial {
+            if lane!=prior+1 {return false}
+            prior=lane
+            count=n
+            seen=[0u64;64]
+        } else if n!=count {return false}
+        let rank=data[at+23].to_i32()
+        let flags=flow_word(data,at+36)
+        let base=rim_word(data,at+32).to_i64()
+        let row=slots+12*flow_word(data,at+24)
+        let first=points+12*flow_word(data,at+16)
+        let last=first+12*(basin_pair(data,at+20)-1)
+        let mm=service_distance(data,first,last)
+        let span=home_mark_time(data,last)
+        let curve=if lane==130981 && commerce_pocket(data,at) {service_corner(at==COMMERCE_IN)} else {0i64}
+        let a=768*(rank-1).to_u64()
+        for j in 0i64..n {
+            let pos=row+12*j.to_u64()
+            let offset=base+flow_word(data,pos).to_i64()
+            let total=flow_word(data,pos+4).to_i64()
+            if !service_slot(mut totals,mut seen,mut optics,rates[a..a+768],day,lane,rank,flags,initial,
+                    n,j,offset,total,span,mm,curve,at==COMMERCE_IN) {return false}
+        }
+    }
+    prior==flow_word(data,52).to_i64()
+}
+
+// Independent spot check through the actual renderer's scheduler before
+// occlusion. This also exercises queue motion, role-specific approaches,
+// first/last fades and the matching calendar at the same instant.
+priv fn service_snapshot(data:[u8],now:i64) needs {std.sys.Stdio} {
+    let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
+        points:flow_word(data,28),slots:flow_word(data,32)}
+    let t=FlowTime{phase:now,selected:now,offset:vegas_date(now).offset.to_i64()*60000}
+    let cars=Vec.with_capacity<HomeVehicle>(64)
+    let active=[0i64;4]
+    let lit=[0i64;4]
+    let power=[0i64;4]
+    let braking=[0i64;4]
+    for i in 0u64..flow_word(data,56) {
+        let at=ix.runs+40*i
+        let box=MapBox{left:rim_word(data,at)-1,top:rim_word(data,at+4)-1,
+            right:rim_word(data,at+8)+1,bottom:commerce_bottom(at,rim_word(data,at+12))+1}
+        cars.truncate(0)
+        flow_lane(mut cars,data,ix,at,box,t,256)
+        for v in cars {
+            let k=flow_service(v.car.ticket).to_u64()
+            let peak=(v.car.beacon>>24).to_i64()*v.pose.fade.to_i64()/256
+            active[k]+=1
+            power[k]+=peak
+            if peak>0 {lit[k]+=1}
+            if v.pose.brake>0 {braking[k]+=1}
+        }
+    }
+    for k in 0u64..4 {
+        std.sys.Stdio.eprintln("sample,${now},${k},${active[k]},${lit[k]},${power[k]},${braking[k]}")
+    }
+}
+
+// Different packet, separate unit. These are raw regional schedule
+// allocations before connections and replacements, never VLF1 roles.
+priv fn service_regional(data:[u8],day:i64) needs {std.sys.Stdio} {
+    if data.len()!=RIM_SIZE {return}
+    let rows=(RIM_KNOTS-RIM_ROUTES)/32
+    let lanes=0i64
+    let slots=0i64
+    for i in 0i64..24 {
+        let h=rim_hour(day/3600000+i)
+        for j in 0u64..rows {
+            let r=rim_route(data,j)
+            if i==0 {lanes+=r.count.to_i64()}
+            for k in 0i32..r.count {slots+=rim_count(data,r,h,k)}
+        }
+    }
+    std.sys.Stdio.eprintln("regional,${day},${rows},${lanes},${slots}")
+}
+
+fn service_audit(args:[str])->u8 needs {std.sys.Fs,std.sys.Stdio} {
+    if args.len()<2 {
+        std.sys.Stdio.eprintln("Use --service-audit PACIFIC_MIDNIGHT_UTC_MS ...")
+        return 1
+    }
+    for i in 1u64..args.len() {
+        let .Some(day)=view_integer(args[i],1577836800000,4102358400000) else {return 1}
+        if !service_calendar(day) {
+            std.sys.Stdio.eprintln("Expected ordinary Pacific midnight outside clock changes and the two storm dates")
+            return 1
+        }
+    }
+    let data=flow_read()
+    if data.len()!=FLOW_BYTES {return 81}
+    let regional=ridge_traffic()
+    let optics=service_optics()
+    std.sys.Stdio.eprintln("regional,day_ms,VFO1_routes,streams,schedule_slots")
+    std.sys.Stdio.eprintln("dense,day_ms,role,path_starts,distinct_keys,leg_starts,leg_mm,booked_ms,extra_ms,delayed_legs,wall_ms,lit_ms,power_ms,rank1_starts,rank1_mm,rank1_wall_ms,rank1_lit_ms")
+    std.sys.Stdio.eprintln("sample,utc_ms,role,active,lit,power,braking")
+    for i in 1u64..args.len() {
+        let .Some(day)=view_integer(args[i],1577836800000,4102358400000) else {return 1}
+        let rows=[ServiceTotal{};4]
+        service_regional(regional,day)
+        if !service_scan(mut rows,mut optics,data,day) {
+            std.sys.Stdio.eprintln("Incompatible VLF1 clock or assignment")
+            return 83
+        }
+        for k in 0u64..4 {
+            let s=rows[k]
+            std.sys.Stdio.eprintln("dense,${day},${k},${s.starts},${s.keys},${s.legs},${s.mm},${s.booked},${s.extra},${s.delayed},${s.wall},${s.lit},${s.power},${s.local_starts},${s.local_mm},${s.local_wall},${s.local_lit}")
+        }
+        for hour in [2i64,8,17] {service_snapshot(data,day+hour*3600000)}
+    }
+    0
+}

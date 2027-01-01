@@ -1,0 +1,152 @@
+namespace projector
+
+test "Arterial dated requests keep the printed directions and six complete survey spans" {
+    // Pacific midnight, number of complete dates, first pair and sums
+    // by direction. The first two stations print west BEFORE east.
+    for row in [(6i32,1596870000000i64,6i32,345i32,344i32,95036i32,103444i32),
+                (6,1689145200000,4,396,437,97380,123035),
+                (8,1654585200000,6,703,470,164679,143925),
+                (8,1682406000000,2,428,568,42449,44002),
+                (10,1655362800000,6,260,260,84373,76355),
+                (10,1713337200000,6,233,195,106126,80697)] {
+        let (lane,begin,days,a,b,sum_a,sum_b)=row
+        assert cross_observed(lane,vegas_date(begin-1))== -1
+        assert cross_observed(lane+1,vegas_date(begin+days.to_i64()*86400000))== -1
+        assert cross_observed(lane,vegas_date(begin))==a
+        assert cross_observed(lane+1,vegas_date(begin))==b
+        let x=0i32
+        let y=0i32
+        let bins=days*24
+        for j in 0i32..bins {
+            let d=vegas_date(begin+j.to_i64()*3600000)
+            let left=cross_observed(lane,d)
+            let right=cross_observed(lane+1,d)
+            assert left>=0 && right>=0 && cross_observed(if lane==6 {8} else {6},d)== -1
+            x+=left
+            y+=right
+        }
+        assert x==sum_a && y==sum_b
+    }
+}
+
+test "Arterial observations resolve both sides of midnight without changing inspector demand" {
+    let hours=[DispatchHour{};41]
+    let first=1682406000000i64
+    // Westbound arrival straddles midnight with 141 s then 84 s.
+    assert cross_quota(first-CROSS_GROUP,9,-1,mut hours)==31
+    assert cross_quota(first+2*86400000-CROSS_GROUP,9,-1,mut hours)==32
+    let d=vegas_date(first)
+    assert cross_request(9,d,-1).1 && cross_request(9,d,-1).0==568
+    assert !cross_request(9,d,0).1 && cross_request(9,d,0).0==430
+    assert !cross_request(9,vegas_date(first-1),-1).1
+    for h in 0i32..24 {
+        let total=0i32
+        for j in 0i64..16 {total+=cross_quota(first+j*CROSS_GROUP,9,h,mut hours)}
+        assert total==cross_hour(9,h,d.weekday)
+    }
+    assert cross_observed(12,d)== -1 && cross_observed(-1,d)== -1
+    assert cross_observed(9,VegasTime{year:2023,month:4,day:25,hour:24})== -1
+    assert cross_quota(first,5,-1,mut hours)==0 && cross_quota(first,12,-1,mut hours)==0
+}
+
+test "Arterial quiet groups spend each spare place at most once and keep booked returns" {
+    let first=1597215600000i64
+    let hours=[DispatchHour{};41]
+    let gross=0i32
+    let served=0i32
+    let held=0i32
+    for j in 0i64..4 {
+        let t=first+j*CROSS_GROUP
+        let n=cross_quota(t,6,-1,mut hours)
+        let linked=cross_linked(t,6,-1,FirstLight{},FirstLight{},mut hours)
+        let begin=j*CROSS_GROUP+22000
+        let raw=(229*(begin+CROSS_GROUP)/3600000-229*begin/3600000).to_i32()
+        assert n>=0 && n<=raw
+        if linked>raw {held+=linked-raw}
+        gross+=raw
+        served+=std.num.max(n,linked)
+    }
+    assert held>0 && gross==served
+}
+
+test "Arterial spare positions respect the registered drawing, green, zipper and entry limits" {
+    let west=cross_road(flamingo_path(),9)
+    let south=cross_road(east_path(),10)
+    assert west.parts==2 && west.gates[3].signal==18 && west.edge[1]-west.gates[3].at==CROSS_HOUR_MERGE
+    assert south.gates[0].signal==7 && south.gates[0].at==CROSS_HOUR_ENTRY && south.gates[1].signal==20
+    let am=1654783200000i64
+    let pm=am+36000000
+    assert cross_hour_capacity(am,6)<256 && cross_hour_capacity(am,8)>cross_hour_capacity(am,9)
+    assert cross_hour_capacity(am,9)>cross_hour_capacity(pm,9)
+    assert cross_hour_capacity(am,10)==39 && cross_hour_capacity(am,11)==45
+    let fast=cross_hour_capacity(am,10).to_i64()
+    let span=3180*CROSS_GROUP/1000
+    let delay=25500i64+2*BOULEVARD_RAMP.to_i64()+590
+    assert span/CROSS_HOUR_SPARSE.to_i64()+span/fast>delay+7*CROSS_HOUR_GAP
+    assert 7370*CROSS_GROUP/1000/fast>delay+8*CROSS_HOUR_GAP
+    let hours=[DispatchHour{};41]
+    let light=1597226400000i64
+    let linked=cross_linked(light,6,-1,FirstLight{},FirstLight{},mut hours)
+    assert linked>cross_quota(light,6,-1,mut hours)
+    assert cross_hour_guard(light,6,0,mut hours)==0
+}
+
+test "Arterial dated peaks leave no negative queue positions, red releases or blocked boxes" {
+    for row in [(1654732800000i64,8i32),(1654783200000,9),(1713398400000,10),(1713452400000,11)] {
+        let (t,lane)=row
+        let cache=CrossCache{}
+        let prior=CrossCache{}
+        cross_book(mut prior,t-1,-1)
+        cross_book(mut cache,t,-1)
+        assert cross_continuous(prior,cache,t)
+        let k=(lane-6).to_u64()
+        let road=cache.roads[k]
+        let fresh=0i32
+        let stops=0i32
+        for car in cache.trips[cache.index[k]..cache.index[k+1]] {
+            if car.start>=t {fresh+=1}
+            let last= -1i32
+            let prev=car.start
+            for j in car.first..car.last {
+                let hold=cache.holds[j]
+                assert hold.at>last && hold.origin>prev
+                last=hold.at
+                prev=hold.origin
+                stops+=1
+            }
+            for gate in road.gates[..road.lights] {
+                let base=car.start
+                for j in car.first..car.last {
+                    let hold=cache.holds[j]
+                    if hold.at>gate.at {assert hold.at>=gate.at+6200;break}
+                    base=hold.origin
+                }
+                let when=base+gate.at.to_i64()
+                assert signal_wait(when-1100,gate.signal)==0 && signal_wait(when+1100,gate.signal)==0
+            }
+        }
+        assert stops>0 && fresh>0 && fresh<=cross_hour_capacity(t,lane)
+        if lane==10 {assert fresh<cross_hour_capacity(t,lane)}
+    }
+}
+
+test "Arterial measured evening examples count actual passages at one station per road" {
+    // Same 5 PM Pacific check as the ordinary undated road audit. Keep
+    // both linked and new trips. Never add another cut on the route.
+    for row in [(1597276800000i64,6i32),(1654732800000,8),(1713398400000,10)] {
+        let (epoch,first)=row
+        let d=vegas_date(epoch)
+        let counts=cross_passages(epoch)
+        let seen=0i32
+        let goal=0i32
+        assert d.hour==17
+        for lane in first..first+2 {
+            let k=2*(lane-6).to_u64()
+            let n=cross_observed(lane,d)
+            assert n>0 && counts[k]>0 && counts[k+1]>0
+            goal+=n
+            seen+=counts[k]+counts[k+1]
+        }
+        assert 10*std.i32.abs(seen-goal)<=goal
+    }
+}

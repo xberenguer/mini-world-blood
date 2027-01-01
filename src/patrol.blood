@@ -1,0 +1,105 @@
+namespace projector
+
+// Fictional paired stops. Only existing, consecutive outer-lane bookings
+// can participate. See docs/PATROL.md for the guard and the replay clock.
+@derive(Copy,Eq)
+struct PatrolStop {
+    ticket:i64=0,driver:i32=0,unit:i32=0,center:i32=0
+    delay:i32=0,chase:bool=false,risk:i32=0
+}
+
+// Joined southbound survey only. Check the open approach, then all
+// thirteen exposed columns across the move, wait and return. Pin both
+// stopping points to the reviewed registration. Fail closed on edits.
+fn patrol_shoulder(line:[u32])->bool {
+    if lane_pace(2)!=9230 || I15_FOLLOW_MS<2450 {return false}
+    if line.len()!=I15_JOIN_ROWS || i15_axis(line,1372)!=44095 ||
+        i15_axis(line,1432)!=45400 || i15_axis(line,1468)!=46191 ||
+        i15_axis(line,1479)!=46433 || i15_axis(line,1518)!=47291 {return false}
+    let last=i15_axis(line,1372)
+    for i in 1372u64..=1518 {
+        let here=i15_axis(line,i)
+        if i!=1372 && (here-last<21 || here-last>23) {return false}
+        let mask=if i<1432 {0x1ff80000u32} else {0x7ffc0000u32}
+        if (line[i]&mask)!=mask {return false}
+        if i>=1444 && ((line[i]>>12)&15)!=13 {return false}
+        last=here
+    }
+    // The oblique mask can require a fourteenth column at half-sample
+    // pans. Check the rounded centre of each parked body on both axes.
+    for row in [1468i32,1479] {
+        let center=i15_road_time(line,2,row).to_i32()
+        for back in [0i32,800] {
+            let p=patrol_pose(line,center-back,0.0)
+            for i in 0i32..4 {
+                let pan=Pan{x:i%2,y:i/2,extended:true}
+                let x=std.f64.round(p.x-0.5*pan.x.to_f64()).to_i32()
+                let y=std.f64.round(p.y-0.5*pan.y.to_f64()).to_i32()
+                if !i15_visible(line,pan,x,y) {return false}
+            }
+        }
+    }
+    true
+}
+
+// One possible adjacent pair per UTC dispatch hour. These are synthetic
+// offsets into the repeating 960/h roster, not times or observations.
+// The actual releases move on every date. Recheck both roles and both
+// admissions on the same clock that the normal freeway traversal uses.
+priv fn patrol_ticket(ms:i64)->i64 {
+    let hour=(ms-i15_contact(2).0-333000)/3600000
+    let slots=[851i32,216,260,256,195,-1,582,301,824,906,334,505,
+        906,584,-1,-1,-1,188,119,-1,516,743,302,705]
+    let slot=slots[(hour%24).to_u64()]
+    if slot<0 || lane_slots(2)!=960 {return 0}
+    (hour+24)*960+slot.to_i64()
+}
+
+// The next booking may be absent. Look at most ten slots ahead.
+// Slot eleven is already at least 26,950 ms away. The maximum relative
+// free advance is 2,520 ms. Retaining 4,300 leaves 1,780 ms or more.
+priv fn patrol_delay(ticket:i64,stamp:i64,mut hours:[DispatchHour])->i32 {
+    for i in 1i64..=10 {
+        let next=ticket+i
+        let gap=freeway_trip_start(next,2)-stamp
+        if gap>=26300 {break}
+        let car=driver_trip(next,2,FirstLight{},FirstLight{},-1,mut hours)
+        if car.id==0 {continue}
+        if car.start!=stamp+gap || gap<20500 {return 0}
+        return gap.to_i32()-4300
+    }
+    22000
+}
+
+// Both views call once on lane 2 before finding the first visible ticket.
+// The query may encompass either motion sample. It never depends on an
+// earlier frame or on whether the camera saw the start of a stop.
+fn patrol_watch(line:[u32],ms:i64,times:(i64,i64),allow_chase:bool,
+        mut hours:[DispatchHour])->PatrolStop {
+    if line.len()!=I15_JOIN_ROWS || ms<1767254400000 || ms>253402127999999 ||
+        times.1<248000 || times.0>426000 || times.0>times.1 {return PatrolStop{}}
+    let ticket=patrol_ticket(ms)
+    if ticket==0 {return PatrolStop{}}
+    let stamp=freeway_trip_start(ticket,2)
+    let join=stamp+i15_contact(2).0
+    // An admitted window cannot straddle the hour used for the lookup.
+    if stamp%3600000<100000 || stamp%3600000>=3500000 ||
+        ms<join+247000 || ms>=join+426000 {return PatrolStop{}}
+    let unit=driver_trip(ticket,2,FirstLight{},FirstLight{},-1,mut hours)
+    if unit.start!=stamp || service_freeway(unit.id)!=1 {return PatrolStop{}}
+    let car=driver_trip(ticket-1,2,FirstLight{},FirstLight{},-1,mut hours)
+    if car.id<=0 || service_freeway(car.id)!=0 || unit.start-car.start<2450 ||
+        unit.start-car.start>4400 {return PatrolStop{}}
+    let kind=fleet_chassis(car.id,car.paint).kind
+    if kind==.Bike || kind==.Box || kind==.Rig || car.paint%89==13 {return PatrolStop{}}
+    let delay=patrol_delay(ticket,stamp,mut hours)
+    if delay==0 || !patrol_shoulder(line) {return PatrolStop{}}
+    // Even the shortest simulated call exceeds this entire 179 s window.
+    // Reject the complete scene if either end intersects an existing call.
+    if freeway_call(join+247000,false).start!=0 ||
+        freeway_call(join+426000,false).start!=0 {return PatrolStop{}}
+    let chase=allow_chase && auto_seed(ticket,61273)%6==0
+    let row=if chase {1479i32} else {1468}
+    PatrolStop{ticket:ticket,driver:car.id,unit:unit.id,center:i15_road_time(line,2,row).to_i32(),
+        delay:delay,chase:chase,risk:driving_habit(car.id).risk}
+}

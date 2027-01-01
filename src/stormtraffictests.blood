@@ -1,0 +1,91 @@
+namespace projector
+
+test "Storm scrub switches only the dated road and restores its independent animation clock" {
+    let road=RimRoute{key:63666067,length:291698,stops:6,count:1}
+    let other=RimRoute{key:CHEYENNE_EAST}
+    let play=STORM_CHEYENNE+15000
+    assert !storm_split(play,play) && !storm_split(STORM_STRANDED,STORM_STRANDED+1)
+    assert storm_split(STORM_STRANDED,play) && storm_split(play,STORM_STRANDED)
+    assert storm_selected(road,STORM_STRANDED,play) && storm_selected(road,play,STORM_STRANDED)
+    assert !storm_selected(other,play,STORM_STRANDED)
+    assert !storm_selected(road,play+3600000,STORM_STRANDED)
+    assert !storm_selected(RimRoute{key:PUEBLA_WEST},play,STORM_STRANDED)
+    assert storm_selected(RimRoute{key:PUEBLA_WEST},PUEBLA_START,STORM_STRANDED)
+    let view=wide_view(0,0,256,play,vegas_date(play),0,false)
+    assert storm_wide_clock([],view,STORM_STRANDED,34005).phase==play
+    let t=FlowTime{phase:STORM_STRANDED,selected:play,offset: -28800000}
+    assert storm_lane_time([],64919,t).phase==STORM_STRANDED
+}
+
+test "Storm reports stay with their historical minute and the December point has no hold" {
+    let early=vegas_date(STORM_CHEYENNE)
+    assert early.year==2023 && early.month==9 && early.day==1 && early.hour==9 && early.minute==6
+    let late=vegas_date(STORM_STRANDED)
+    assert late.year==2026 && late.month==12 && late.day==1 && late.hour==23 && late.minute==30
+    assert storm_report(STORM_CHEYENNE)==StormReport.CheyenneAll
+    assert storm_report(STORM_RAINBOW+59999)==StormReport.RainbowSouth
+    assert storm_report(PUEBLA_START)==StormReport.CountyList
+    assert storm_report(STORM_STRANDED)==StormReport.CheyenneStuck
+    for time in [STORM_CHEYENNE-1,STORM_CHEYENNE+60000,STORM_STRANDED+60000,STORM_RAINBOW+86400000] {
+        assert storm_report(time)==StormReport.Quiet
+    }
+    assert storm_rim_pad(RimRoute{key:63666067},STORM_STRANDED)==0
+    assert storm_flow([],ROADGAP_RUNS+40*80173,64916,STORM_STRANDED).delay==0
+    assert storm_flow([],ROADGAP_RUNS+40*80173,64916,STORM_CHEYENNE+10000).delay==0
+    assert storm_arm(46805).event==0 && storm_arm(113749).event==0
+}
+
+test "Cheyenne releases the original eastbound stream on green and skips other controllers" {
+    let route=RimRoute{key:63666067,count:1}
+    let key=1932614535i64
+    let mark=54598i64
+    let gate=RimGate{offset:(mark+key+47500+1000)%95000}
+    let origin=STORM_CHEYENNE-mark
+    assert storm_rim_wait(route,10476012,key,mark,gate,origin+3999,0)==0
+    assert storm_rim_wait(route,10476012,key,mark,gate,origin+4000,0)==90165
+    assert storm_rim_wait(route,10476024,key,mark,gate,origin+4000,11)==11
+    assert storm_rim_wait(route,10476012,key+1,mark,gate,origin+4000,11)==11
+    assert storm_rim_wait(route,10476012,key,mark,RimGate{reserved:true},origin+4000,11)==11
+    assert storm_rim_wait(route,10476012,key,mark,gate,STORM_STRANDED-mark,11)==11
+    let previous=0i64
+    for i in 4i64..=600 {
+        let due=origin+1000*i
+        if (due+gate.offset)%95000<54000 {continue}
+        let wait=storm_rim_wait(route,10476012,key,mark,gate,due,0)
+        let release=due+wait
+        assert wait>=0 && wait<=190000 && release>=origin+62000
+        assert release>previous && (release+gate.offset)%95000>=54000
+        previous=release
+    }
+}
+
+test "Dense storm holds keep the same scheduler slot across the approach seam" {
+    let slots=[0u8;12]
+    let s=StormFlow{delay:59400,spread:23000,threshold: -1,brake:256}
+    assert storm_age(slots,s,0,0,800)==800
+    assert storm_age(slots,s,0,0,82400)==23000
+    assert storm_brake(s,23000,82400,0)==256 && storm_brake(s,800,800,12)==12
+    let tail=StormFlow{delay:59400,threshold: -1}
+    assert storm_age(slots,tail,0,0,59399)== -1
+    assert storm_age(slots,tail,0,0,59400)==0
+    assert storm_age(slots,s,0,0,89400)==30000
+    assert storm_age(slots,tail,0,0,59400+123)==123
+    assert storm_age(slots,StormFlow{delay:59400,threshold:0},0,0,71000)==71000
+}
+
+test "Storm approach and recovery do not reverse or reorder vehicles" {
+    assert storm_debt(0)==0 && storm_debt(1200)==600 && storm_debt(60000)==59400
+    assert storm_debt(61200)==60000 && storm_debt(661200)==0
+    let slots=[0u8;12]
+    for width in [0i64,23000,45000] {
+        let previous=0i64
+        for i in 0i64..=6612 {
+            let t=100*i
+            let s=StormFlow{delay:storm_debt(t),spread:width,threshold: -1}
+            let lead=storm_age(slots,s,0,0,t+4000)
+            let next=storm_age(slots,s,0,0,t+2000)
+            assert lead>=previous && lead>next
+            previous=lead
+        }
+    }
+}

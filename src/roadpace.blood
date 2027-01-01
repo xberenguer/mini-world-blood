@@ -4,9 +4,50 @@ namespace projector
 // with its original positive dispatch stream (400..646), never a cache
 // slot or the signed split/replay key. Only the preference uses this mix.
 @inline
-fn road_preference(ticket:i64,stream:i32)->i32 {
+fn road_habit_key(ticket:i64,stream:i32)->i32 {
+    if stream<400 || stream>646 {return 0}
     let id=200000+auto_seed(ticket,431)%90000
-    1+auto_seed(8843,id*1024+stream)%9
+    id*1024+stream
+}
+
+@inline
+fn road_preference(ticket:i64,stream:i32)->i32 {
+    driving_habit(road_habit_key(ticket,stream)).coast
+}
+
+// Representative mph for these particular SouthRoad IDs. Downtown
+// and the southern groups are estimates. Mixed streets use the lower
+// reference. No guess for a newly added stream or a protected approach.
+fn driving_road_mph(stream:i32)->i32 {
+    if stream<400 || stream>646 {return 0}
+    let id=(stream-400)/4
+    if id==SOUTH_STRIP_SB || id==SOUTH_STRIP_NB {return 30}
+    if id>=SOUTH_TROP_WEST_EB && id<=SOUTH_RUSSELL_WB {return 35}
+    if id==SOUTH_KLAS_IN || id==SOUTH_KLAS_OUT || (id>=32 && id<=36) {return 25}
+    if id==WEST_ROAD_FIRST || id==WEST_ROAD_FIRST+1 {return 35}
+    if id==WEST_ROAD_FIRST+2 || id==WEST_ROAD_FIRST+3 ||
+            id==HACIENDA_TRAFFIC_FIRST+2 || id==HACIENDA_TRAFFIC_FIRST+3 ||
+            id==DURANGO_FIRST || id==DURANGO_FIRST+1 {return 45}
+    0
+}
+
+// A known red is never an invitation to accelerate. Keep the current
+// 1..9 percent envelope. Where the booked speed exceeds the driver's
+// target, lift enough to approach it if possible. With ample room the
+// quickest drivers start coasting later, still before the full ramp.
+@inline
+fn driving_road_coast(h:DrivingHabit,speed:i32,mph:i32,width:i32)->(i32,i32) {
+    if h.key<=0 || h.coast<1 || h.coast>9 || speed<9800 || speed>20000 ||
+            width<=0 || width>240 {return (0,0)}
+    let wanted=driving_target_mmps(h.risk,mph)
+    if wanted==0 {return (width,h.coast)}
+    let lift=(std.num.max(0,speed-wanted)*100+speed-1)/speed
+    let pct=std.num.clamp(lift,h.coast,9)
+    let later=width*3/4
+    if h.risk>=DRIVING_FAST && speed<wanted && later*100>=2*(speed/5)+2000 {
+        return (later,pct)
+    }
+    (width,pct)
 }
 
 // Blend two translations of the existing braking curve. Begin by
@@ -47,8 +88,10 @@ fn road_approach(mut ride:SouthRide,mut life:i32,record:bool,arrival:i32,launch:
             reach> -6200 && reach<28000+life {
         let width=std.num.min(240,(run-stop.rank*gap-speed/5)/100)
         if width*100>=2*(speed/5)+2000 {
-            units=width
-            pct=road_preference(ride.ticket,stream)
+            let h=driving_habit(road_habit_key(ride.ticket,stream))
+            let coast=driving_road_coast(h,speed,driving_road_mph(stream),width)
+            units=coast.0
+            pct=coast.1
             let value=road_curve(reach,hold,stop.crossing-launch,speed,units,pct)
             out.lost=value.0
             out.brake=value.1

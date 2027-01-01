@@ -1,0 +1,273 @@
+namespace projector
+
+test "Driver habits follow the registration, road alias and recurring body" {
+    assert driving_habit(0)==DrivingHabit{} && driving_habit(-7)==DrivingHabit{}
+    let car=CountyVehicle{key:1048600,number:2}
+    assert driving_vehicle_key(car)==1048600
+    let base=driving_habit(driving_vehicle_key(car))
+    assert base.key==1048600 && base.risk==420
+    car.number=810
+    car.duty=71
+    assert driving_habit(driving_vehicle_key(car))==base
+    let middle=i15_regular_id(499600,0,6)
+    assert middle==i15_regular_id(499609,1,6)
+    for id in [130007i32,160013,middle] {
+        car.road=id
+        let habit=driving_habit(driving_vehicle_key(car))
+        assert habit==driving_habit(id) && habit.risk==driving_freeway_risk(freeway_preference(id))
+        assert habit.key!=car.key && county_road_id(county_road_index(id))==id
+    }
+    car.road=220045
+    assert driving_vehicle_key(car)==0
+    assert road_habit_key(224,424)==road_habit_key(378,424)
+    assert road_habit_key(224,424)!=road_habit_key(224,425)
+    assert road_habit_key(224,-424)==0
+    let h=driving_habit(road_habit_key(224,424))
+    assert h.coast==9 && h.coast==road_preference(378,424)
+}
+
+test "Driver habits use prior admitted red waits only inside an untimed head launch" {
+    let first=CarTrip{id:250010,paint:55,start:1798592400000}
+    let back=first
+    back.previous=first.start
+    back.start+=7200000
+    back.home=true
+    back.prior=3
+    back.wait=59000
+    let a=street_driver(first)
+    let b=street_driver(back)
+    assert a.service==0 && a.pause==0 && b.pause==45
+    assert a.reaction==21 && a.reaction==b.reaction && a.room==b.room && a.line==b.line
+    let history=driving_history(back)
+    assert history.previous_ms==first.start && history.red_ms==59000 && history.legs==3
+    let block=street_block(0,4550,7,16)
+    let stop=SignalStop{crossing:600,hold:30000}
+    let before=StreetLine{}
+    let later=StreetLine{}
+    let x=street_mark(mut before,block,a,-29400,stop,false)
+    let y=street_mark(mut later,block,b,-29400,stop,false)
+    assert x.hold==y.hold && x.cost==y.cost && x.reach==y.reach
+    assert x.launch-y.launch==30 && y.reach+y.cost-y.launch==44
+    assert before.last==later.last && later.last==600 && before.back==later.back
+    let turn=StreetLine{}
+    assert street_mark(mut turn,block,b,-29400,stop,true).launch==600
+    for flag in [2i32,4,6,9,10,13,14,15,18] {
+        let special=street_block(0,4550,flag,16)
+        assert !special.respond
+        let one=StreetLine{}
+        let two=StreetLine{}
+        let old=street_mark(mut one,special,a,-29400,stop,false)
+        let repeat=street_mark(mut two,special,b,-29400,stop,false)
+        assert repeat.launch==old.launch && repeat.cost==old.cost && repeat.reach==old.reach
+    }
+    a.service=1
+    b.service=1
+    let unit=StreetLine{}
+    let returning=StreetLine{}
+    let initial=street_mark(mut unit,block,a,-29400,stop,false)
+    let later_unit=street_mark(mut returning,block,b,-29400,stop,false)
+    assert initial.launch==later_unit.launch
+    back.previous=back.start
+    assert driving_pause(driving_history(back))==0
+    assert driving_pause(driving_history(first))==0
+    assert driving_pause(DrivingHistory{legs:1,red_ms:85000})==0
+    assert driving_pause(DrivingHistory{legs:2,red_ms:14000})==0
+}
+
+test "Driver habits retain motor history gaps and reject a different vehicle ledger" {
+    let key=1048600i64
+    let spec=MotorSpec{key:key,capacity:50000,per_km:85}
+    let start=1798481634120i64
+    let first=motor_ledger(spec,50000,30,0,start)
+    let prior=first
+    assert motor_drive(mut prior,spec,start,120000,start+12000)==120000
+    let now=prior
+    assert motor_drive(mut now,spec,start+16900,149288,start+31900)==149288
+    let q=MotorHistory{valid:true,legs:2,gap_ms:4900,at_ms:now.at_ms,
+        vehicle:CountyVehicle{key:key.to_i32()},spec:spec,base:MotorCheckpoint{ledger:prior},
+        initial:first,ledger:now,balance:motor_balance(spec,first,now)}
+    let h=driving_motor_history(q)
+    assert h.key==1048600 && h.vehicle_key==1048600 && h.legs==2
+    assert h.measured_mm==269288 && h.gap_ms==4900 && !h.blocked
+    assert h.red_ms==0 && h.previous_ms==0
+    let last=motor_drive(mut now,spec,start+16900,500000,start+60000)
+    assert last>0 && now.closed
+    q.ledger=now
+    q.at_ms=now.at_ms+500
+    q.blocked=true
+    assert driving_motor_history(q)==DrivingHistory{}
+    q.balance=motor_balance(spec,first,now)
+    let held=driving_motor_history(q)
+    assert held.blocked && held.measured_mm==269288+last
+    q.base.ledger.key+=1
+    assert driving_motor_history(q)==DrivingHistory{}
+    q.base.ledger=prior
+    q.ledger.key+=1
+    assert driving_motor_history(q)==DrivingHistory{}
+    assert driving_motor_history(MotorHistory{})==DrivingHistory{}
+}
+
+test "Driver habits request monotonic speeds and reserve the upper tail" {
+    assert driving_limit_mmps(0)==0 && driving_limit_mmps(65)==29058
+    assert driving_target_mmps(500,0)==0 && driving_target_mmps(1000,35)==0
+    for mph in [15i32,25,30,35,45,65] {
+        let prev=0i32
+        let cap=driving_limit_mmps(mph)
+        for risk in 0i32..1000 {
+            let wanted=driving_target_mmps(risk,mph)
+            assert wanted>=prev && (wanted>cap)==(risk>=DRIVING_FAST)
+            prev=wanted
+        }
+    }
+    let fast=0i32
+    for k in 0i32..COUNTY_MAINLINE {
+        let id=county_road_id(k)
+        assert county_road_index(id)==k
+        let h=driving_habit(id)
+        assert h.risk>=0 && h.risk<=999
+        assert (h.risk>=DRIVING_FAST)==(freeway_preference(id)>=52)
+        if h.risk>=DRIVING_FAST {fast+=1}
+    }
+    assert COUNTY_MAINLINE==73200 && fast==4548
+    assert driving_habit(144107).risk==719
+}
+
+// Probe the same tangent offsets as placed_batch for the two forward
+// samples below. One second of travel gives a projected speed in m/s.
+priv fn driving_test_point(path:[i32],lane:i32,t:i32)->RoadPoint {
+    let start=0i32
+    for j in 1u64..(path.len()/3) {
+        let k=3*(j-1)
+        let seconds=path_len(path,k)*1000.0/lane_pace(lane).to_f64()
+        let span=std.f64.round(seconds*1000.0).to_i32()
+        if t<=start+span {
+            let f=(t-start).to_f64()/span.to_f64()
+            if lane==2 {return lane_point(path,k,f,1.0,freeway_offset(2),1.4)}
+            return lane_point(path,k,f,1.0,2.0,0.0)
+        }
+        start+=span
+    }
+    RoadPoint{x:0.0,y:0.0,dx:0.0,dy:0.0}
+}
+
+priv fn driving_test_mph(path:[i32],lane:i32,first:i32,last:i32)->f64 {
+    let a=driving_test_point(path,lane,first)
+    let b=driving_test_point(path,lane,last)
+    let x=b.x-a.x
+    let y=b.y-a.y
+    std.f64.sqrt(valley_road_dot(x,y,x,y))/0.44704
+}
+
+test "Driver habits allow a quicker Desert Inn run but defer to a stationary leader" {
+    let run=StreetRun{start:9000,finish:108751}
+    let free=StreetFree{}
+    let hours=[DispatchHour{};41]
+    let out=driver_trip(231816288,6,FirstLight{},FirstLight{},-1,mut hours)
+    let back=driver_trip(231816520,7,FirstLight{},FirstLight{},-1,mut hours)
+    assert out.id==190032 && out.start==1798488249299 && !out.home
+    assert back.home && back.id==out.id && driving_history(back).previous_ms==out.start
+    let fast=out.id
+    let slow=190006i32
+    assert driving_habit(fast).risk==992 && driving_habit(slow).risk==60
+    assert service_street(fast)==0 && service_street(slow)==0
+    let a=street_cruise(14000,200000,14000,fast,run,free)
+    let b=street_cruise(15000,200000,15000,fast,run,free)
+    assert b-a>=1095 && b-a<=1103
+    let mph=driving_test_mph(north_path(),6,a,b)
+    assert mph>45.7 && mph<46.1
+    assert street_cruise(15000,200000,15000,slow,run,free)==15000
+    assert street_cruise(15000,15280,15000,fast,run,free)==15000
+    assert street_cruise(15000,200000,15000,fast,run,StreetFree{before:15000})==15000
+    assert street_cruise(47000,200000,47000,fast,run,free)==47000
+    assert street_cruise(108751,200000,108751,fast,run,free)==108751
+    assert street_cruise(14000,200000,14000,fast,run,free)==a
+}
+
+test "Driver habits respect the freeway clock, booked contacts and actual predecessor" {
+    let id=130007i32
+    let preference=freeway_preference(id)
+    assert driving_habit(id).risk==971 && preference==63
+    assert driving_freeway_pace(preference,0,29047,65)==50
+    assert driving_freeway_pace(preference,0,25000,65)==72
+    assert driving_freeway_pace(preference,0,25000,55)==0
+    assert driving_freeway_pace(preference,0,driving_plate_clock(160013,false,27),65)==0
+    let path=freeway_path()
+    let times=[0i32;37]
+    for j in 1u64..37 {
+        let seconds=path_len(path,(j-1)*3)*1000.0/lane_pace(2).to_f64()
+        times[j]=times[j-1]+std.f64.round(seconds*1000.0).to_i32()
+    }
+    let hours=[DispatchHour{};41]
+    let car=driver_trip(479585767,2,FirstLight{},FirstLight{},-1,mut hours)
+    assert car.id==id && car.home && car.start==1798360228336
+    assert car.start-freeway_trip_start(479585766,2)>4100
+    let open=FreewayAhead{}
+    let p=freeway_plate_follow(mut open,car,63085,path,times,false)
+    let q=freeway_plate_follow(mut open,car,64085,path,times,false)
+    assert q-p>=1087 && q-p<=1093
+    let mph=driving_test_mph(path,2,p,q)
+    assert mph>67.8 && mph<68.2
+    let leader=FreewayAhead{stamp:car.start-2450,delta: -800}
+    let held=freeway_plate_follow(mut leader,car,68160,path,times,false)
+    assert held==68160+2450-800-1627
+    for edge in [13u64,14,27,28,32,33,36] {
+        assert freeway_plate_follow(mut open,car,times[edge],path,times,false)==times[edge]
+    }
+    assert freeway_plate_follow(mut open,car,63085,path,times,false)==p
+}
+
+// A street ID identifies a pair of opposing lanes. Match its nominal
+// pace to the mean of the two full-path speeds, not a pixel distance.
+priv fn driving_test_pair(path:[i32],lane:i32,mph:i32) {
+    let metres=0.0f64
+    let out=0.0f64
+    let back=0.0f64
+    for j in 1u64..(path.len()/3) {
+        let k=3*(j-1)
+        let x=(path[k+3]-path[k]).to_f64()
+        let y=(path[k+4]-path[k+1]).to_f64()
+        metres+=std.f64.sqrt(valley_road_dot(x,y,x,y))
+        let ticks=path_len(path,k)*1000000.0
+        out+=std.f64.round(ticks/lane_pace(lane).to_f64())
+        back+=std.f64.round(ticks/lane_pace(lane+1).to_f64())
+    }
+    let pair=driving_street_clock(100000+30000*(lane/2))
+    let mean=metres*500000.0*(1.0/out+1.0/back)
+    assert pair.1==mph && std.f64.abs(mean-pair.0.to_f64())<1.0
+}
+
+test "Driver habits check pace references against the registered path clocks" {
+    driving_test_pair(strip_path(),0,30)
+    driving_test_pair(north_path(),6,45)
+    driving_test_pair(flamingo_path(),8,35)
+    driving_test_pair(east_path(),10,35)
+    driving_test_pair(sands_path(),12,35)
+    let path=freeway_path()
+    for lane in 2i32..6 {
+        let id=if lane<4 {130007i32} else {160013i32}
+        let from=0u64
+        for stop in [13u64,27,32,36] {
+            assert stop==36 || path[stop*3+2]== -1
+            let reference=driving_plate_clock(id,lane%2==1,stop).to_f64()
+            let peak=0.0f64
+            for j in from..stop {
+                let x=(path[3*j+3]-path[3*j]).to_f64()
+                let y=(path[3*j+4]-path[3*j+1]).to_f64()
+                let dt=std.f64.round(path_len(path,3*j)*1000000.0/lane_pace(lane).to_f64())
+                let speed=std.f64.sqrt(valley_road_dot(x,y,x,y))*1000000.0/dt
+                peak=std.f64.max(peak,speed)
+            }
+            assert peak<=reference && reference-peak<20.0
+            from=stop+1
+        }
+    }
+    let north=north_path()
+    for lane in [6i32,7] {
+        let total=0i32
+        for j in 1u64..32 {
+            let dt=path_len(north,(j-1)*3)*1000000.0/lane_pace(lane).to_f64()
+            total+=std.f64.round(dt).to_i32()
+        }
+        assert total-18000==(if lane==6 {99751i32} else {105598})
+    }
+}

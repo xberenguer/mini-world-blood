@@ -13,17 +13,53 @@ struct FreewayAhead {
 const I15_LEAD_MS:i64=10500
 const I15_VIEW_MS:i32=3600
 
-// Add a longer change of pace to the short variation in freeway_progress.
-// The driver can use clear road, but gives back the time around known
-// contacts. Different drivers start and finish passing through a wave at
-// different places. There is no random draw on a frame, seek, or zoom.
-fn freeway_wish(at:i32,id:i32,first:i32,last:i32)->i32 {
-    freeway_open_wish(at,id,first,last,service_freeway(id))
+// VFI1's existing three surveyed clocks, in mm/s. The northern pass
+// and the shared middle stream enter through freeway_follow directly.
+fn driving_north_clock(id:i32)->i32 {
+    if i15_middle_driver(id) {return 25000}
+    if id>=130000 && id<160000 {return 23300}
+    if id>=160000 && id<190000 {return 26800}
+    0
 }
 
-priv fn freeway_open_wish(at:i32,id:i32,first:i32,last:i32,kind:i32)->i32 {
+// Maximum projected mm per sample over each of the four exposed
+// spans, rounded up across both directions and the rounded knot times.
+// Switch only where the wish is zero. The first approach is steeper.
+fn driving_plate_clock(id:i32,reverse:bool,edge:u64)->i32 {
+    if i15_middle_driver(id) {return 25000}
+    if id<130000 || id>=190000 {return 0}
+    let lane=if id<160000 {2i32} else {4i32}
+    let metric=match edge {
+        13=>3661i32,27=>3055,32=>3033,36=>3121,_=>0
+    }
+    (lane_pace(if reverse {lane+1} else {lane})*metric+999)/1000
+}
+
+// Limit the optional advance, leaving the independent short signed
+// correction, the original booking and the responder rules intact.
+// The steepest part of the long pulse uses 1.54 times its preference.
+@inline
+fn driving_freeway_pace(ordinary:i32,kind:i32,base:i32,mph:i32)->i32 {
+    if kind!=0 {return service_preference(kind,ordinary)}
+    if base<=0 || mph<=0 || mph>100 {return ordinary}
+    if base>=driving_limit_mmps(mph) {return 0}
+    if ordinary<=0 {return ordinary}
+    let risk=driving_freeway_risk(ordinary)
+    let room=std.num.max(0,driving_target_mmps(risk,mph)-base)
+    let ceiling=std.num.min(111,room*1000/base)*100/154
+    std.num.min(ceiling,if risk>=DRIVING_FAST {72i32} else {ordinary})
+}
+
+// The optional wave gives back its gains around known contacts.
+// There is no random draw on a frame, seek or zoom.
+fn freeway_wish(at:i32,id:i32,first:i32,last:i32)->i32 {
+    freeway_open_wish(at,id,first,last,service_freeway(id),driving_north_clock(id))
+}
+
+priv fn freeway_open_wish(at:i32,id:i32,first:i32,last:i32,kind:i32,base:i32)->i32 {
     let span=last-first
     if span<14000 || at<=first+1100 || at>=last-1100 {return 0}
+    if base>=driving_limit_mmps(65) && kind==0 {return 0}
     let skew=auto_seed(63397,id)
     let n=std.num.max(1,(span+skew%21000)/45500)
     let width=span/n
@@ -37,7 +73,7 @@ priv fn freeway_open_wish(at:i32,id:i32,first:i32,last:i32,kind:i32)->i32 {
     // 3.08 / duration in clock time. At most 11.1% additional speed.
     let z=2.0*(at-a).to_f64()/(b-a).to_f64()-1.0
     let q=1.0-z*z
-    let pace=service_preference(kind,freeway_preference(id))
+    let pace=driving_freeway_pace(freeway_preference(id),kind,base,65)
     let peak=std.num.clamp((b-a)*pace/2000,-420,1200)
     std.f64.round(peak.to_f64()*q*q).to_i32()
 }
@@ -53,9 +89,14 @@ priv fn freeway_open_wish(at:i32,id:i32,first:i32,last:i32,kind:i32)->i32 {
 // includes those predecessors regardless of pan or frame rate.
 fn freeway_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,solo:i32,
         first:i32,last:i32,reverse:bool)->i32 {
+    freeway_clock_follow(mut lead,car,at,solo,first,last,reverse,driving_north_clock(car.id))
+}
+
+priv fn freeway_clock_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,solo:i32,
+        first:i32,last:i32,reverse:bool,base:i32)->i32 {
     let sign=if reverse {-1i32} else {1i32}
     let kind=service_freeway(car.id)
-    let advance=sign*(solo-at)+freeway_open_wish(at,car.id,first,last,kind)
+    let advance=sign*(solo-at)+freeway_open_wish(at,car.id,first,last,kind,base)
     let gap=car.start-lead.stamp
     if lead.stamp!=0 && gap>0 && gap<4100 {
         // Use the existing largest personal gap behind a linked bar.
@@ -79,7 +120,8 @@ fn freeway_plate_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,path:[i32],time
         if path[3*j+2]!= -1 && j+1<n {continue}
         if at<=times[j] {
             let pos=freeway_progress(at,car.id,path,times)
-            return freeway_follow(mut lead,car,at,pos,begin,times[j],reverse)
+            let base=if n==37 {driving_plate_clock(car.id,reverse,j)} else {0i32}
+            return freeway_clock_follow(mut lead,car,at,pos,begin,times[j],reverse,base)
         }
         if j+1==n {break}
         begin=times[j+1]
@@ -102,5 +144,7 @@ fn freeway_south_follow(mut lead:FreewayAhead,car:CarTrip,at:i32,pace:i32,revers
     let end=split+(2830000000i64/pace.to_i64()).to_i32()
     let first=if at<split {0} else {split}
     let last=if at<split {split} else {end}
-    freeway_follow(mut lead,car,at,i15_progress(at,car.id,pace),first,last,reverse)
+    // i15_pose advances 0.591 rows per axial sample at slope 1.365.
+    let base=if pace==I15_MIDDLE_PACE {25000i32} else {(pace*3020+500)/1000}
+    freeway_clock_follow(mut lead,car,at,i15_progress(at,car.id,pace),first,last,reverse,base)
 }
