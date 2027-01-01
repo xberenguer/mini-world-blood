@@ -1,0 +1,139 @@
+namespace projector
+
+// Route lengths include legal entries and exits. The next waypoint must
+// be an actual safe place on the planned route, not an air-line estimate.
+// The decision routine sees only the nearby options supplied by its host.
+fn motor_prefs_valid(p:MotorPrefs)->bool {
+    p.reserve_mm>=0 && p.reserve_mm<=MOTOR_MAX_MM && p.detour_mm>=0 &&
+        p.detour_mm<=MOTOR_MAX_MM && p.target>0 && p.target<=1000 &&
+        p.price_weight>=0 && p.price_weight<=10000 && p.km_mills>=0 && p.km_mills<=10000 &&
+        p.minute_mills>=0 && p.minute_mills<=10000 && p.site>=0 && p.brand>=0 &&
+        p.site_bonus>=0 && p.site_bonus<=10000000 && p.brand_bonus>=0 && p.brand_bonus<=10000000
+}
+
+// No future knowledge and no default for a missing pump or tariff.
+priv fn motor_quote_at(q:MotorQuote,now_ms:i64,start_ms:i64)->i32 {
+    if q.at_ms>now_ms || !motor_priced(motor_freshness(q,start_ms)) {return -1}
+    q.mills
+}
+
+priv fn motor_target(current:i64,cap:i64,preferred:i32,minimum:i64,supply:i32)->i64 {
+    let aim=std.num.min(cap,std.num.max(minimum,cap*preferred.to_i64()/1000))
+    if supply>=0 {aim=std.num.min(aim,current+supply.to_i64()*MOTOR_UNIT)}
+    std.num.max(current,aim)
+}
+
+priv fn motor_option(s:MotorSpec,p:MotorPrefs,l:MotorLedger,next_mm:i64,
+        range_mm:i64,reserve:i64,now_ms:i64,o:MotorOffer)->MotorPlan {
+    let required=range_mm<next_mm
+    if !motor_access(o) || o.to_mm>range_mm || o.extra_mm>MOTOR_MAX_MM-l.odometer_mm-next_mm ||
+            o.to_mm>next_mm+o.extra_mm || o.eta_ms>MOTOR_MAX_MS-now_ms ||
+            (!required && o.extra_mm>p.detour_mm) {return MotorPlan{}}
+    let after=next_mm+o.extra_mm-o.to_mm
+    let main_rate=36*s.per_km.to_i64()
+    let fluid_rate=36*s.def_per_km.to_i64()
+    let arrival=l
+    arrival.odometer_mm+=o.to_mm
+    arrival.energy-=o.to_mm*main_rate
+    arrival.def_energy-=o.to_mm*fluid_rate
+    let goal=after+reserve
+    let target=arrival.energy
+    let fluid=arrival.def_energy
+    if motor_product(s,o) {
+        target=motor_target(target,s.capacity.to_i64()*MOTOR_UNIT,p.target,goal*main_rate,o.supply)
+    }
+    if motor_fluid(s,o) {
+        let cap=s.def_capacity.to_i64()*MOTOR_UNIT
+        if fluid<goal*fluid_rate || fluid<cap/5 {
+            fluid=motor_target(fluid,cap,std.num.max(800,p.target),goal*fluid_rate,o.def_supply)
+        }
+    }
+    // A partial fill may save the trip. A nominal stop that leaves the
+    // limiting tank empty or worse off at the next waypoint cannot.
+    let margin=motor_left_mm(s,target,fluid)-after
+    if margin<0 || margin<=range_mm-next_mm {return MotorPlan{}}
+    let v=motor_visit(s,arrival,o,now_ms+o.eta_ms,target,fluid,false)
+    if !v.valid {return MotorPlan{}}
+    let start=v.begin_ms+o.wait_ms+v.setup_ms
+    let q=MotorPlan{valid:true,required:required,wanted:true,key:s.key,kind:s.kind,
+        site:o.site,brand:o.brand,made_ms:now_ms,to_mm:o.to_mm,extra_mm:o.extra_mm,after_mm:after,
+        arrival_mm:arrival.odometer_mm,arrival_energy:arrival.energy,arrival_def:arrival.def_energy,
+        target:target,def_target:fluid,connector:v.connector,aki:o.aki,
+        dwell_ms:v.dwell_ms,short_mm:std.num.max(0i64,reserve-margin)}
+    if target>arrival.energy {q.price_mills=motor_quote_at(o.price,now_ms,start)}
+    if fluid>arrival.def_energy {q.def_mills=motor_quote_at(o.def_price,now_ms,start+v.main_ms)}
+    q
+}
+
+// Savings use only valid, comparable offers. Extra consumption to reach
+// an offer never earns a discount. Unknowns receive zero savings credit
+// and can still win on distance, availability or loyalty.
+priv fn motor_saving(ticks:i64,detour:i64,high:i32,price:i32,ev:bool)->i64 {
+    if price<0 || high<=price || ticks<=detour {return 0}
+    motor_cost(ticks-detour,high-price,ev)
+}
+
+priv fn motor_score(s:MotorSpec,p:MotorPrefs,l:MotorLedger,q:MotorPlan,high:i32,fluid:i32)->i64 {
+    let saving=motor_saving(q.target-q.arrival_energy,q.extra_mm*(36*s.per_km.to_i64()),
+        high,q.price_mills,s.kind==.Electric)
+    saving+=motor_saving(q.def_target-q.arrival_def,q.extra_mm*(36*s.def_per_km.to_i64()),
+        fluid,q.def_mills,false)
+    let score=q.extra_mm*p.km_mills.to_i64()/1000000+q.dwell_ms*p.minute_mills.to_i64()/60000
+    // Approach distance breaks an otherwise equal preference for stops
+    // on the route. Do not charge it again as a full detour.
+    score+=q.to_mm*p.km_mills.to_i64()/20000000
+    score-=saving*p.price_weight.to_i64()/1000
+    let site=if p.site!=0 {p.site} else {l.last_site}
+    let brand=if p.brand!=0 {p.brand} else {l.last_brand}
+    if q.site==site {score-=p.site_bonus.to_i64()}
+    if q.brand!=0 && q.brand==brand {score-=p.brand_bonus.to_i64()}
+    score
+}
+
+priv fn motor_prefer(a:MotorPlan,b:MotorPlan)->bool {
+    if b.site==0 {return true}
+    if a.short_mm!=b.short_mm {return a.short_mm<b.short_mm}
+    if a.score!=b.score {return a.score<b.score}
+    if a.extra_mm!=b.extra_mm {return a.extra_mm<b.extra_mm}
+    if a.to_mm!=b.to_mm {return a.to_mm<b.to_mm}
+    if a.site!=b.site {return a.site<b.site}
+    if a.connector!=b.connector {return a.connector<b.connector}
+    if a.aki!=b.aki {return a.aki<b.aki}
+    if a.target!=b.target {return a.target>b.target}
+    a.def_target>b.def_target
+}
+
+fn motor_choose(s:MotorSpec,p:MotorPrefs,l:MotorLedger,next_mm:i64,now_ms:i64,
+        offers:[MotorOffer])->MotorPlan {
+    if !motor_valid(s,l) || !motor_prefs_valid(p) || now_ms<l.at_ms || now_ms>MOTOR_MAX_MS ||
+            next_mm<0 || next_mm>MOTOR_MAX_MM-l.odometer_mm || offers.len()>2147483647 {return MotorPlan{}}
+    let range_mm=motor_left_mm(s,l.energy,l.def_energy)
+    let full=motor_left_mm(s,s.capacity.to_i64()*MOTOR_UNIT,s.def_capacity.to_i64()*MOTOR_UNIT)
+    let reserve=std.num.min(full/3,p.reserve_mm)
+    let best=MotorPlan{valid:true,key:s.key,kind:s.kind,made_ms:now_ms,required:range_mm<next_mm,
+        wanted:range_mm<next_mm+reserve}
+    if !best.wanted {return best}
+
+    // Usually no prices are available. Only priced rows need an extra
+    // feasibility pass to set a common reference. O(offers) time, O(1)
+    // scratch. No lookup of other vehicles, positions or inventory.
+    let high= -1i32
+    let fluid= -1i32
+    if p.price_weight!=0 {
+        for o in offers {
+            if o.price.mills<0 && o.def_price.mills<0 {continue}
+            let q=motor_option(s,p,l,next_mm,range_mm,reserve,now_ms,o)
+            if q.site==0 {continue}
+            high=std.num.max(high,q.price_mills)
+            fluid=std.num.max(fluid,q.def_mills)
+        }
+    }
+    for i in 0u64..offers.len() {
+        let q=motor_option(s,p,l,next_mm,range_mm,reserve,now_ms,offers[i])
+        if q.site==0 {continue}
+        q.slot=i.to_i32()
+        q.score=motor_score(s,p,l,q,high,fluid)
+        if motor_prefer(q,best) {best=q}
+    }
+    best
+}

@@ -1,0 +1,99 @@
+namespace projector
+
+// Dec 30 lead keys and 116 bridge lines from laxstandmap. Suppress
+// work envelopes which cross a bridge or an adjacent stand sweep.
+// 30A, 34A and 52B remain paint only. No LAS road is reused at LAX.
+priv fn turn_lax_fit(key:i32)->i32 {
+    match key {
+        961 | 1089 | 1666=>0,
+        1537 | 1669=>2,
+        2434 | 4448 | 6433 | 6689=>4,
+        545 | 801 | 833 | 1185 | 1538 | 1667 | 1671 | 1672 |
+        2209 | 2433 | 2464 | 2560 | 4384 | 7200=>6,
+        _=>7
+    }
+}
+
+// Local LA solar normal, matching lax_shadow. Twilight still has
+// ambient colour but no direct cast once the sun has set.
+priv fn turn_lax_sun(ms:i64,cast:u32)->i32 {
+    if cast==0 {return 0}
+    let sky=mojave_sky(ms)
+    let m=0.999698025*sky.meridian-0.024573532*sky.east
+    let up=0.558347644*sky.pole+0.829607081*m
+    (cast.to_f64()*la_101_taper(up/0.14)).to_i32()
+}
+
+priv fn turn_lax_ink(mut out:[u32],depth:[u16],v:LaView,p:LaxFlight,
+        work:TurnWork,light:u32,shift:MapPin,cast:i32) {
+    let fade=la_101_taper((v.zoom-0.48)/0.7)
+    if fade<=0.0 || work.n==0 {return}
+    for q in work.units[..work.n] {
+        let power=(fade*q.power.to_f64()).to_i32()
+        if power<=0 {continue}
+        let s=turn_axis(q.a,p.de,p.dn)
+        let t=turn_axis(q.b,p.de,p.dn)
+        let width=v.zoom*(if q.kind==.Belt {0.36f64} else if q.kind==.Tug {0.80} else {0.59})
+        if cast>0 {
+            let a=la_xy(v,p.e+s.x+shift.x*q.lo,p.n+s.y+shift.y*q.lo,0.0)
+            let b=la_xy(v,p.e+t.x+shift.x*q.hi,p.n+t.y+shift.y*q.hi,0.0)
+            la_brush(mut out,depth,v,a,b,width,0x202331,power*cast/790,false)
+        }
+        let a=la_xy(v,p.e+s.x,p.n+s.y,q.lo)
+        let b=la_xy(v,p.e+t.x,p.n+t.y,q.hi)
+        let low=la_xy(v,p.e+s.x,p.n+s.y,0.16)
+        let foot=la_xy(v,p.e+t.x,p.n+t.y,0.16)
+        let ink=turn_colour(q,light)
+        la_brush(mut out,depth,v,low,foot,width,0x363744,power*3/4,false)
+        la_brush(mut out,depth,v,a,b,width,ink,power,false)
+        let mid=MapPin{x:0.58*a.x+0.42*b.x,y:0.58*a.y+0.42*b.y}
+        if q.kind==.Belt {
+            la_brush(mut out,depth,v,mid,b,width*0.58,0x454b52,power*2/3,false)
+        } else if q.kind!=.Trailer {
+            let cab=twilight(0xe1d9bf,0x77726c,light)
+            la_brush(mut out,depth,v,mid,b,width*0.78,cab,power*4/5,false)
+        }
+    }
+}
+
+priv fn turn_lax_booking(mut out:[u32],depth:[u16],v:LaView,q:LaxAtGate,
+        day:u32,shift:MapPin,cast:i32) {
+    let p=q.jet
+    let visit=GateVisit{age:q.age,span:q.span,code:p.ticket.to_i32(),model:p.model,
+        power:std.num.clamp((256.0*p.weight+0.5).to_i32(),0,256)}
+    let push=q.span-(31000+visit.code%5500).to_i64()
+    let fit=turn_lax_fit(q.key)
+    let work=turn_work(visit,push,fit)
+    // Retain the widebody's one compact cart. Do not copy the belt
+    // onto an unverified container hold. Count back from push start.
+    if p.model.length>=5200 && fit&1!=0 && visit.age<push {
+        visit.span=push
+        let cart=gate_cart(visit)
+        let side=6.4+0.6*(cart.0-4.5)
+        let f=p.model.length.to_f64()*0.003
+        turn_add(mut work,.Tractor,MapPin{x:f-1.4,y:side},MapPin{x:f+1.4,y:side},
+            1.1,1.35,cart.1*visit.power/256,0)
+    }
+    turn_lax_ink(mut out,depth,v,p,work,day,shift,cast)
+}
+
+// A reserved lead has no independent booking. Only unload a connected
+// narrowbody once its actual arrival is at rest. Use the conservative
+// 150 s crossing allowance from lax_ground_pose. There is no inferred
+// outbound trip, dispatch, fueling or push for an arrival-only record.
+priv fn turn_lax_arrival(mut out:[u32],depth:[u16],v:LaView,p:LaxFlight,
+        job:LaxTransfer,ms:i64,routes:[u32],lines:[u32],day:u32,shift:MapPin,cast:i32) {
+    if p.phase!=.Gate || v.zoom<=0.48 || p.model.length>=5200 ||
+            !grand_in(la_xy(v,p.e,p.n,0.0),27.0*v.zoom+3.0) {return}
+    let k=job.route*5
+    if turn_lax_fit(routes[k+1].to_i32())&1==0 {return}
+    let last=(routes[k]+routes[k+2]).to_u64()-1
+    let dock=(lines[last]&1048575).to_i64()
+    let age=ms-job.time-lax_stop_ms(job.path)-dock-150000
+    if age<=0 || age>530000 {return}
+    let visit=GateVisit{code:auto_seed(job.ticket,8187),age:age,model:p.model,
+        power:std.num.clamp((p.weight*256.0+0.5).to_i32(),0,256)}
+    let work=TurnWork{}
+    turn_bags(mut work,visit,1800000,p.model.length.to_f64()*0.01)
+    turn_lax_ink(mut out,depth,v,p,work,day,shift,cast)
+}

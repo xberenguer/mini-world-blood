@@ -1,0 +1,110 @@
+namespace projector
+
+test "Linked patrol and ambulance use distinct free pace and keep the original return" {
+    let hours=[DispatchHour{};41]
+    let patrol=driver_trip(231826941,7,FirstLight{},FirstLight{},-1,mut hours)
+    let home=driver_trip(231827869,6,FirstLight{},FirstLight{},-1,mut hours)
+    let aid=driver_trip(231828726,7,FirstLight{},FirstLight{},-1,mut hours)
+    assert patrol.id==191405 && service_street(patrol.id)==1 && patrol.start==1798570904453
+    assert home.home && home.id==patrol.id && home.previous==patrol.start
+    assert aid.id==197830 && service_street(aid.id)==2 && aid.start==1798584752195
+    let run=StreetRun{start:9000,finish:114598}
+    let free=StreetFree{}
+    assert street_cruise(19375,100000,19375,patrol.id,run,free)==19902
+    assert street_cruise(20375,100000,20375,aid.id,run,free)==20827
+    assert street_cruise(85250,100000,85250,home.id,StreetRun{start:9000,finish:108751},free)==85756
+    for id in [patrol.id,aid.id] {
+        assert street_cruise(19375,19655,19375,id,run,free)==19375
+        assert street_cruise(19375,100000,19375,id,run,StreetFree{after:9001})==19375
+        assert street_cruise(114598,200000,114598,id,run,free)==114598
+    }
+}
+
+test "A red holds both the marked head and its civilian follower on cold and warm replay" {
+    let open=1798578961313i64
+    assert signal_wait(open-1,7)==1 && signal_wait(open,7)==0
+    let road=east_path()
+    let rows=Vec.filled(14*192,Reservation{})
+    let probe=Vec.filled(0,0u32)
+    for dt in [-458i64,104,224,698,818,1200,-458] {
+        let now=open+dt
+        let warm=TrafficHistory{}
+        let cold=TrafficHistory{}
+        booked_lane(mut probe,now,0,-1,road,10,1.8,mut warm,mut rows)
+        auto_lane(mut probe,now,0,-1,road,10,1.8,mut cold)
+        assert cold==warm
+        let head=rows[1920+(215839841i64%192).to_u64()]
+        let next=rows[1920+(215839842i64%192).to_u64()]
+        assert head.trip.id==250329 && next.trip.id==250546
+        assert head.plan.size>0 && next.plan.size>0
+        let a=head.plan.marks[0]
+        let b=next.plan.marks[0]
+        assert a.reach==4873 && a.hold==13337 && a.launch==400
+        assert b.reach==3252 && b.hold==5958 && b.launch==365
+        assert head.trip.start+(4969+a.cost).to_i64()==open+600
+        assert next.trip.start+(4969+b.cost).to_i64()==open+2780
+        let front=replay_queue(head.plan,(now-head.trip.start).to_i32())
+        let rear=replay_queue(next.plan,(now-next.trip.start).to_i32())
+        if dt<=104 {assert front.0==4873 && front.1==256}
+        if dt==224 {assert front.0==4882 && front.1==0}
+        if dt<=698 {assert rear.0==3252 && rear.1==256}
+        if dt==818 {assert rear.0==3261 && rear.1==0}
+        assert front.0-rear.0>=6100000/lane_pace(10)
+    }
+}
+
+test "Service timing excludes the measured launches, special approaches and turns" {
+    let d=street_driver(CarTrip{id:250329,paint:7923})
+    assert d.service==1 && d.reaction==297
+    assert service_reaction(1,false,297)==157 && service_reaction(2,false,297)==207
+    assert service_reaction(0,false,64)==64 && service_reaction(0,true,64)==235
+    for flag in [2i32,4,6,9,10,13,14,15,18] {
+        let b=street_block(0,4550,flag,16)
+        assert !b.respond
+    }
+    let q=StreetLine{}
+    let block=street_block(0,4550,7,16)
+    let stop=SignalStop{crossing:600,hold:13337}
+    let turn=street_mark(mut q,block,d,-13337,stop,true)
+    assert !q.service && turn.launch==600
+    let middle=i15_regular_id(499600,0,6)
+    assert service_street(middle)==0 && service_freeway(middle)==0
+    assert service_street(149302)==0 && service_freeway(191405)==0
+}
+
+test "Linked I-15 service gains disappear at deck edges and yield to the actual leader" {
+    let hours=[DispatchHour{};41]
+    let path=freeway_path()
+    let times=[0i32;37]
+    for j in 1u64..37 {
+        let seconds=path_len(path,(j-1)*3)*1000.0/lane_pace(2).to_f64()
+        times[j]=times[j-1]+std.f64.round(seconds*1000.0).to_i32()
+    }
+    let patrol=driver_trip(479642982,2,FirstLight{},FirstLight{},-1,mut hours)
+    let aid=driver_trip(479648550,2,FirstLight{},FirstLight{},-1,mut hours)
+    assert patrol.id==149302 && service_freeway(patrol.id)==1
+    assert aid.id==131830 && service_freeway(aid.id)==2
+    let lead=FreewayAhead{}
+    assert freeway_plate_follow(mut lead,patrol,68160,path,times,false)==69355
+    assert freeway_plate_follow(mut lead,aid,68410,path,times,false)==69556
+    for j in [13u64,14,27,28,32,33,36] {
+        assert freeway_plate_follow(mut lead,aid,times[j],path,times,false)==times[j]
+    }
+    let first=driver_trip(479647303,2,FirstLight{},FirstLight{},-1,mut hours)
+    let second=driver_trip(479647304,2,FirstLight{},FirstLight{},-1,mut hours)
+    assert first.id==146903 && second.id==130584 && second.start-first.start==2613
+    let clear=FreewayAhead{}
+    assert freeway_plate_follow(mut clear,second,67910,path,times,false)==69108
+    let line=FreewayAhead{}
+    let a=freeway_plate_follow(mut line,first,70523,path,times,false)
+    let b=freeway_plate_follow(mut line,second,67910,path,times,false)
+    assert line.service && a==70069 && b==68470 && a-b==1599
+    // Boundary fixture, not a claim about an actual departure. At the
+    // minimum headway a civilian uses the largest existing gap once.
+    let tail=CarTrip{id:130007,start:second.start+2450}
+    let marked=FreewayAhead{stamp:second.start,service:true}
+    let normal=FreewayAhead{stamp:second.start}
+    assert freeway_plate_follow(mut marked,tail,68160,path,times,false)==68160+2450-1635
+    assert freeway_plate_follow(mut normal,tail,68160,path,times,false)==68160+2450-1627
+    assert !marked.service && !normal.service
+}

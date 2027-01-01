@@ -1,0 +1,94 @@
+namespace projector
+
+// Explicit integration probes for the pinned private inputs. Neither
+// check is required at startup or inside an ordinary simulation frame.
+fn motor_routes_smoke(r:MotorRoutes)->bool {
+    if !motor_routes_ready(r) {return false}
+    let paths=[0i32;2]
+    let sites=[0i32;2]
+    let fuel=0i32
+    let cursor=0i32
+    for i in 0i32..MOTOR_ROUTE_ROWS {
+        let a=motor_route_at(r,i)
+        if a.index!=i || a.city<1 || a.city>2 || a.first!=cursor ||
+                a.equipment!=0 || a.lateral_cm!= -1 || a.unit!=MotorServices{} ||
+                a.terminal<3 || motor_route_screen(a,MotorRouteChecks{}) {return false}
+        let k=(a.city-1).to_u64()
+        paths[k]+=1
+        let seen=false
+        for j in 0i32..i {
+            let other=motor_route_at(r,j)
+            if other.city==a.city && other.osm_type==a.osm_type && other.station==a.station {
+                if other.version!=a.version || other.kind!=a.kind || other.site!=a.site {return false}
+                seen=true
+            }
+        }
+        if !seen {sites[k]+=1}
+        if a.kind==1 {
+            if a.city!=1 || a.terminal!=3 || a.site.fuel_lo!=3 || a.site.fuel_hi!=0 {return false}
+            fuel+=1
+        }
+        if a.entry.stamp!=motor_route_stamp(a.city) || a.exit.stamp!=a.entry.stamp ||
+                !motor_route_matches(r,i,a.entry,a.exit) {return false}
+        let wrong=a.entry
+        wrong.reverse=!wrong.reverse
+        if motor_route_matches(r,i,wrong,a.exit) {return false}
+        let prior= -1i64
+        for j in 0i32..a.count {
+            let v=motor_route_vertex(r,i,j)
+            if !v.valid {return false}
+            if j==0 || j==a.count-1 {
+                if v.along_mm!= -1 {return false}
+                continue
+            }
+            if v.along_mm<=prior {return false}
+            let p=motor_route_point(r,i,v.along_mm)
+            if !p.valid || p.pin.x!=v.e_cm.to_f64()/100.0 || p.pin.y!=v.n_cm.to_f64()/100.0 {return false}
+            if j==1 && (v.along_mm!=0 || v.node!=a.entry.to_node) {return false}
+            if j==a.stop && v.along_mm!=a.to_stop_mm {return false}
+            if j==a.count-2 && (v.along_mm!=a.to_stop_mm+a.after_mm || v.node!=a.exit.from_node) {
+                return false
+            }
+            prior=v.along_mm
+        }
+        cursor+=a.count
+    }
+    if cursor!=MOTOR_ROUTE_POINTS || paths[0]!=14 || paths[1]!=13 ||
+            sites[0]!=7 || sites[1]!=10 || fuel!=7 {return false}
+    // LA has a distinct source date and no Vegas household clock. Probe
+    // both handoffs with a geometric test line in the original grid.
+    let la=motor_route_at(r,14)
+    let start=motor_route_point(r,14,0)
+    let end=motor_route_point(r,14,la.to_stop_mm+la.after_mm)
+    let line=[start.pin,end.pin]
+    let list=motor_route_utm(r,2,line,1)
+    start.valid && end.valid && list.valid && list.n==1 && list.items[0].path==14 &&
+        motor_route_utm(r,1,line,1).n==0 && motor_route_at(r,25).site.max_watts==50000
+}
+
+fn motor_route_home_smoke(r:MotorRoutes,f:HomeFleet)->bool {
+    let begin=1798473916417i64
+    let q=motor_history(f,6315352,begin-1,begin+1000,false)
+    if !q.valid || q.blocked || q.spec.kind!=.Electric || q.position.route!=30566 {return false}
+    let list=motor_route_near(r,f,q,100000)
+    if !list.valid || list.key!=q.vehicle.key || list.trip!=begin || list.n!=1 || list.paths!=1 ||
+            list.items[0].path!=0 || list.items[0].in_gap_mm<70158 || list.items[0].in_gap_mm>70164 {
+        return false
+    }
+    let leg=home_leg(f.raw,30565,false)
+    let t=HomeTrip{car:q.vehicle.key,route:30565,first:leg.first,last:leg.last,
+        kind:q.position.purpose,begin:begin}
+    if motor_route_trip(r,f,t,q.at_ms,100000)!=list {return false}
+    let both=motor_route_near(r,f,q,250000)
+    if both.n!=1 || both.paths!=2 || both.items[0].mask!=3 {return false}
+    let gone=motor_route_near(r,f,motor_history_seek(f,q,begin+8000),100000)
+    if !gone.valid || gone.n!=0 {return false}
+    let gas=motor_history(f,6190888,1798600356405,1798600356506,false)
+    let lanes=motor_route_near(r,f,gas,900000)
+    if !lanes.valid || lanes.n!=1 || lanes.paths!=7 ||
+            lanes.items[0].mask!=0x3f8 || lanes.items[0].path!=9 {return false}
+    let two=motor_history(f,1881640,1798474167343,1798474168344,false)
+    let outside=motor_route_near(r,f,two,65000)
+    let inside=motor_route_near(r,f,two,70000)
+    outside.valid && outside.n==0 && inside.valid && inside.n==1 && inside.items[0].path==10
+}

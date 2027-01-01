@@ -1,0 +1,130 @@
+namespace projector
+
+// Aircraft-local axes in metres, x toward the nose and y to starboard.
+// These are illustrated tasks on an existing booking, never observations,
+// ground reports or new aircraft. See the Airbus A320 ACAP sections 2-3
+// and 5-1/5-2. The LAS and LAWA common-use rules inform the equipment.
+// Operating intervals and staging offsets are estimates.
+@derive(Copy,Eq)
+enum TurnKit {Belt,Tractor,Trailer,Hydrant,Tug}
+
+@derive(Copy)
+struct TurnUnit {
+    kind:TurnKit=TurnKit.Trailer
+    a:MapPin=MapPin{},b:MapPin=MapPin{},lo:f64=0.0,hi:f64=0.0
+    power:i32=0,load:i32=0
+}
+
+@derive(Copy)
+struct TurnWork {n:u64=0,units:[TurnUnit;5]=[TurnUnit{};5]}
+
+priv fn turn_add(mut work:TurnWork,part:TurnKit,a:MapPin,b:MapPin,
+        low:f64,high:f64,power:i32,load:i32) {
+    if power<=0 || work.n>=work.units.len() {return}
+    work.units[work.n]=TurnUnit{kind:part,a:a,b:b,lo:low,hi:high,power:power,load:load}
+    work.n+=1
+}
+
+priv fn turn_ease(dt:i64,span:i64)->f64 {
+    let u=std.f64.clamp(dt.to_f64()/span.to_f64(),0.0,1.0)
+    u*u*(3.0-2.0*u)
+}
+
+// A compact articulated train comes alongside the outboard end of the
+// belt. Each axle follows the bend at its own station. At most two
+// trailers and a tractor, below 11 m overall. No crossing to a bag room.
+priv fn turn_coupler(door:f64,station:f64)->MapPin {
+    let bend=std.f64.max(0.0,station-1.2)
+    MapPin{x:door+station,y:9.85+0.042*bend*bend}
+}
+
+priv fn turn_bags(mut work:TurnWork,v:GateVisit,push:i64,length:f64) {
+    // Unload first. Reverse the interval for the last load. Even a
+    // shortened booking has a quiet middle and clears before reverse.
+    let remain=push-v.age
+    let wait=(60000+v.code%60000).to_i64()
+    let duration=std.num.min((220000+v.code/3%181000).to_i64(),push/2-wait-40000)
+    let age=std.num.min(v.age,remain)-wait
+    if duration<115000 || age<=0 || age>=duration {return}
+    let edge=std.num.min(age,duration-age)
+    let door=0.292*length
+    let slide=5.4*(1.0-turn_ease(edge,14000))
+    let lift=turn_ease(edge-9000,9000)
+    let belt=v.power*lamp_fade(edge.to_i32(),6200)/256
+    turn_add(mut work,.Belt,MapPin{x:door,y:7.98+slide},MapPin{x:door,y:2.65+slide},
+        0.74,0.92+0.96*lift,belt,0)
+    // Wait until the belt is stopped, then ease the first or second
+    // trailer into position. The unladen interval looks different.
+    let roll=edge-20500
+    if roll<=0 {return}
+    let a=v.power*lamp_fade(roll.to_i32(),5800)/256
+    let travel=4.8*(1.0-turn_ease(roll,10800))
+    let count=if v.code%3==0 || length<33.0 {1i32} else {2}
+    let change=if count==1 {0.0f64} else {turn_ease(age-duration/2+4300,8600)}
+    let start=travel-3.28*change
+    for index in 0i32..=count {
+        let mid=start+(index-1).to_f64()*3.28
+        let tail=turn_coupler(door,mid+1.23)
+        let head=turn_coupler(door,mid-1.23)
+        if index==0 {
+            turn_add(mut work,.Tractor,tail,head,1.36,1.08,a,0)
+        } else {
+            let when=duration*(2*index-1).to_i64()/(2*count).to_i64()
+            let cargo=(256.0*turn_ease(age-when+11000,22000)).to_i32()
+            turn_add(mut work,.Trailer,tail,head,1.05,1.05,a,cargo)
+        }
+    }
+}
+
+// push is the first instant of reverse, not the end of the animation.
+// Permit bits allow independently withholding a tight right-hand pocket,
+// a wing service or a nose attachment. No imaginary tanker or hose.
+priv fn turn_work(v:GateVisit,push:i64,permit:i32)->TurnWork {
+    let work=TurnWork{}
+    if v.power<=0 || v.age<=0 || v.age>=v.span || push<150000 ||
+        v.model.length<3000 || v.model.span<2600 {return work}
+    let length=v.model.length.to_f64()*0.01
+    let span=v.model.span.to_f64()*0.01
+    let wide=length>=52.0
+    if permit&1!=0 && !wide {turn_bags(mut work,v,push,length)}
+    if permit&2!=0 && push>=720000 {
+        // A short visit from behind the right wing. The probe and
+        // hydrant positions are unknown. Leave both out. Long stays
+        // have a quiet middle, with the call near the return to use.
+        let window=std.num.min((310000+v.code%95000).to_i64(),push/3)
+        let end=push-std.num.min(push/3,630000i64)
+        let edge=std.num.min(end-v.age,v.age-(end-window))
+        if edge>0 {
+            let x= -0.143*length-6.1*(1.0-turn_ease(edge,14600))
+            let y=span*0.333
+            turn_add(mut work,.Hydrant,MapPin{x:x-1.8,y:y},MapPin{x:x+1.8,y:y},
+                1.34,1.71,v.power*lamp_fade(edge.to_i32(),6300)/256,0)
+        }
+    }
+    if permit&4!=0 {
+        let approach=v.age-push+51000
+        if approach>0 {
+            let k=turn_ease(approach,18900)
+            let y=5.2*(1.0-k)
+            let x=0.5*length+0.56
+            let edge=std.num.min(approach,v.span-v.age)
+            let power=v.power*lamp_fade(std.num.min(edge,6800i64).to_i32(),6800)/256
+            turn_add(mut work,.Tug,MapPin{x:x-1.48,y:y},MapPin{x:x+1.48,y:y},
+                1.13,1.36,power,0)
+        }
+    }
+    work
+}
+
+priv fn turn_colour(q:TurnUnit,light:u32)->u32 {
+    let hue=match q.kind {
+        .Belt=>0xb7bdb9u32,.Tractor=>0xd0a04f,.Hydrant=>0xd8dad3,
+        .Tug=>0xd9cdb0,.Trailer=>twilight(0x8f9dac,0xb5b5ad,q.load.to_u32())
+    }
+    twilight(hue,if q.kind==.Tractor {0x705439u32} else {0x606575},light)
+}
+
+@inline
+priv fn turn_axis(p:MapPin,de:f64,dn:f64)->MapPin {
+    MapPin{x:de*p.x+dn*p.y,y:dn*p.x-de*p.y}
+}

@@ -1,0 +1,276 @@
+namespace projector
+
+// Synthetic knots and quantities only. These use the existing clock
+// fixtures without a pack read, a census or a second route scheduler.
+test "Motor history integrates signed Q64 corners and brake holds before rounding" {
+    let d=[0u8;48]
+    for j in 0u64..4 {
+        std.bytes.store_u32_le_slice(mut d,j*12,if j==0 {0xffffff00u32} else {0})
+        std.bytes.store_u32_le_slice(mut d,j*12+4,if j==3 {128u32} else {0xffffff80u32})
+        std.bytes.store_u32_le_slice(mut d,j*12+8,[0u32,0x800003e8,3000,4000][j])
+    }
+    let leg=HomeLeg{last:36}
+    let t=HomeTrip{last:36,begin:5000,car:12}
+    let p=motor_path(d,leg,500,3500)
+    assert p.valid && p.start_mm==5191 && p.end_mm==17789 && p.total_mm==25198
+    assert motor_trip_mm(d,t,4999)==0 && motor_trip_mm(d,t,9001)==25198
+    for ms in [6000i64,6001,7500,8000] {assert motor_trip_mm(d,t,ms)==10381}
+    assert !motor_path(d,leg,4000,3000).valid && !motor_path(d,leg,-1,1).valid
+    assert !motor_path(d,HomeLeg{last:35},0,4000).valid
+    assert !motor_path(d,HomeLeg{last:48},0,4000).valid
+    assert !motor_path([],leg,0,0).valid && motor_trip_mm(d,HomeTrip{},6000)<0
+    std.bytes.store_u32_le_slice(mut d,32,1000)
+    assert !motor_path(d,leg,0,4000).valid
+}
+
+test "Motor history uses the signed cross term in ground metres" {
+    let d=[0u8;24]
+    std.bytes.store_u32_le_slice(mut d,12,64)
+    std.bytes.store_u32_le_slice(mut d,16,64)
+    std.bytes.store_u32_le_slice(mut d,20,1000)
+    let leg=HomeLeg{last:12}
+    assert motor_path(d,leg,0,1000).total_mm==4509
+    std.bytes.store_u32_le_slice(mut d,12,0xffffffc0u32)
+    assert motor_path(d,leg,0,1000).total_mm==4536
+}
+
+priv fn motor_history_fixture()->HomeFleet {
+    let f=HomeFleet{first_home:Vec.filled(HOME_PAIRS+1,4i32),raw:Vec.filled(HOME_POINTS+48,0u8)}
+    f.first_home[0]=0
+    std.bytes.store_u32_le_slice(mut f.raw,36,2)
+    std.bytes.store_u32_le_slice(mut f.raw,40,4)
+    std.bytes.store_u32_le_slice(mut f.raw,60,1932)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+12,256)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+20,17232)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+40,256)
+    std.bytes.store_u32_le_slice(mut f.raw,HOME_POINTS+44,16745)
+    f
+}
+
+priv fn motor_history_car()->CountyVehicle {
+    CountyVehicle{key:1048600,number:2,holder:1048592,person:1048593,
+        home:1048604,category:.AutoRV,work:.Household}
+}
+
+priv fn motor_history_ev()->MotorSpec {
+    MotorSpec{key:1048600,kind:.Electric,capacity:10000,per_km:100,
+        plugs:MOTOR_J1772,watts:11000,home_watts:3600,home_target:900}
+}
+
+priv fn motor_history_sample(f:HomeFleet,v:CountyVehicle,s:MotorSpec,l:MotorLedger,
+        source:MotorSource,ms:i64)->MotorHistory {
+    let q=MotorHistory{vehicle:v,spec:s,ledger:l,initial:l,source:source,edition:motor_history_edition(f)}
+    if source==.Diary {
+        q.driver=CountyDriver{claim:.Primary,car:v.key,home:v.home,person:v.person,
+            profile:auto_seed(v.key.to_i64(),732)%HOME_PROFILES}
+    }
+    let c=motor_history_clock(f,q,[],l.at_ms)
+    if !motor_history_window(mut q,c,l.at_ms) {return MotorHistory{}}
+    motor_history_advance(f,q,[],ms)
+}
+
+test "Motor history follows the admitted clock across two local legs and the unknown gap" {
+    let f=motor_history_fixture()
+    let v=motor_history_car()
+    let s=MotorSpec{key:1048600,capacity:50000,per_km:85}
+    let leave=1798481634120i64
+    let arrive=leave+17232
+    let exit=1798515289120i64
+    let back=exit+16745
+    let l=motor_ledger(s,50000,42000,0,leave-1)
+    assert motor_history_source(f,v,COUNTY_ROAD_START)==.Neighborhood
+    let a=motor_history_sample(f,v,s,l,.Neighborhood,leave)
+    assert a.valid && a.position.state==.Leaving && a.leg_total_mm==10381 && a.legs==0
+    let b=motor_history_advance(f,a,[],leave+8616)
+    assert b.leg_mm==5191 && b.ledger.odometer_mm==55191 && b.ledger.trip==leave
+    let path=motor_history_route(f,b)
+    assert path.valid && path.pair==1 && path.errand==0 && path.key==v.key && path.trip==leave
+    assert path.at_mm==5191 && path.left_mm==5190 && path.pin.x==2.0 && path.pin.y==0.0
+    assert !motor_history_route(HomeFleet{},b).valid
+    assert motor_history_advance(f,b,[],b.at_ms)==b
+    let c=motor_history_advance(f,b,[],arrive)
+    assert c.valid && c.position.state==.Outside && c.ledger.trip_mm==10381
+    assert !motor_history_route(f,c).valid
+    let d=motor_history_advance(f,c,[],exit)
+    assert d.position.state==.Returning && d.leg_mm==0 && d.ledger.energy==c.ledger.energy
+    assert d.gap_ms==exit-arrive && d.home_ms==1 && d.legs==1
+    let e=motor_history_advance(f,d,[],back)
+    assert e.valid && !e.blocked && e.position.state==.Home && e.legs==2
+    assert e.tour_mm==25197 && e.balance.mm==25197 && e.ledger.odometer_mm==75197
+    assert e.ledger.trip==exit && e.ledger.trip_mm==14816 && e.ledger.closed
+    assert e.balance.used==25197*36i64*85 && e.balance.added==0 && e.ledger.last_site==0
+    assert motor_history_sample(f,v,s,l,.Neighborhood,back)==e
+    assert motor_history_sample(f,v,s,l,.Neighborhood,leave+8616)==b
+    let cut=motor_ledger(s,0,42000,0,leave+8616)
+    let suffix=motor_history_sample(f,v,s,cut,.Neighborhood,back)
+    assert suffix.valid && suffix.balance.mm==25197-5191 && suffix.legs==2
+    let later=1798688042891i64+16745
+    let twice=motor_history_advance(f,e,[],later)
+    assert twice.valid && twice.legs==4 && twice.tour_mm==25197 && twice.balance.mm==50394
+    assert twice==motor_history_sample(f,v,s,l,.Neighborhood,later)
+}
+
+test "Motor history preserves the off-network gap through both Pacific clock changes" {
+    let f=motor_history_fixture()
+    let v=motor_history_car()
+    let s=motor_history_ev()
+    for (day,change,exit) in [(20519i32,1772964000000i64,1772964728016i64),
+            (20757,1793523600000,1793524681292)] {
+        let start=home_date(day+1).midnight-1
+        let l=motor_ledger(s,0,1000,0,start)
+        let a=motor_history_sample(f,v,s,l,.Neighborhood,change)
+        assert a.valid && a.position.state==.Outside && a.ledger.energy==l.energy
+        assert a.home_ms==0 && a.gap_ms==change-start && a.legs==0
+        let b=motor_history_advance(f,a,[],exit+16745)
+        assert b.valid && b.position.state==.Home && b.gap_ms==exit-start
+        assert b.ledger.home_charges==0 && b.balance.mm==14816 && b.legs==1
+        assert b==motor_history_sample(f,v,s,l,.Neighborhood,exit+16745)
+    }
+}
+
+test "Motor history stops on the last affordable millimetre and cannot charge at a phantom return" {
+    let f=motor_history_fixture()
+    let v=motor_history_car()
+    let s=motor_history_ev()
+    let leave=1798481634120i64
+    let l=motor_ledger(s,0,1,0,leave)
+    let end=1798515305865i64
+    let q=motor_history_sample(f,v,s,l,.Neighborhood,end+86400000)
+    assert q.valid && q.blocked && q.position.state==.Leaving && q.leg_mm==10000
+    assert q.ledger.at_ms==leave+16599 && q.ledger.energy==0 && q.balance.mm==10000
+    assert q.ledger.home_charges==0 && q.home_ms==0 && q.gap_ms==0
+    assert !motor_history_route(f,q).valid
+    assert !motor_history_choice(q,MotorPrefs{},100,[]).valid
+    let empty=motor_ledger(s,0,0,0,leave)
+    let stopped=motor_history_sample(f,v,s,empty,.Neighborhood,end)
+    assert stopped.valid && stopped.blocked && stopped.ledger==empty && stopped.legs==0
+    let exact=l
+    exact.energy=25197*36i64*100
+    let done=motor_history_sample(f,v,s,exact,.Neighborhood,end+1000)
+    assert done.valid && !done.blocked && done.balance.mm==25197
+    assert done.ledger.energy==MOTOR_UNIT && done.ledger.home_charges==1
+}
+
+test "Motor history keeps one tapered home visit across midnight and arbitrary samples" {
+    let f=HomeFleet{}
+    let v=motor_history_car()
+    let s=motor_history_ev()
+    let midnight=1798963200000i64
+    let l=motor_ledger(s,0,7999,0,midnight-1500)
+    let q=MotorHistory{vehicle:v,spec:s,ledger:l,initial:l,source:.Parked}
+    assert motor_history_window(mut q,motor_at_home(v,midnight),l.at_ms)
+    let a=motor_history_advance(f,q,[],midnight-1000)
+    let b=motor_history_advance(f,a,[],midnight)
+    let c=motor_history_advance(f,b,[],midnight+2500)
+    assert a.ledger.home_charges==1 && b.ledger.home_charges==1 && c.ledger.home_charges==1
+    assert c.valid && c.ledger.energy==8001*MOTOR_UNIT+MOTOR_UNIT/2 && c.home_ms==4000
+    assert c.balance.added==2*MOTOR_UNIT+MOTOR_UNIT/2 && c.ledger.charges==0
+    assert c==motor_history_sample(f,v,s,l,.Parked,midnight+2500)
+    let off=s
+    off.home_watts=0
+    let idle=motor_history_sample(f,v,off,l,.Parked,midnight+2500)
+    assert idle.valid && idle.ledger.energy==l.energy && idle.ledger.home_charges==0
+}
+
+test "Motor history uses a mapped errand only during the registered diary window" {
+    let f=HomeFleet{errands:Vec.filled(ERRAND_FILE,0u8)}
+    let fields=[11807848u32,11807841,672454,1,1,0,0,65,160,184,208,1]
+    for i in 0u64..fields.len() {std.bytes.store_u32_le_slice(mut f.errands,32+4*i,fields[i])}
+    std.bytes.store_u32_le_slice(mut f.errands,172,256)
+    std.bytes.store_u32_le_slice(mut f.errands,180,3000)
+    std.bytes.store_u32_le_slice(mut f.errands,200,256)
+    std.bytes.store_u32_le_slice(mut f.errands,204,4000)
+    let v=CountyVehicle{key:11807848,holder:11807840,person:11807841,
+        home:11807852,category:.AutoRV,work:.Household}
+    let s=motor_history_ev()
+    s.key=v.key.to_i64()
+    let leave=1798921534923i64
+    let back=1798925525923i64
+    let l=motor_ledger(s,0,1000,0,leave)
+    let a=motor_history_sample(f,v,s,l,.Diary,leave+3000)
+    assert a.valid && a.position.state==.ErrandParked && a.position.errand==1
+    assert a.balance.mm==10381 && a.ledger.energy<l.energy
+    let b=motor_history_advance(f,a,[],back-4000)
+    assert b.position.state==.Returning && b.aisle_ms==back-leave-7000
+    let path=motor_history_route(f,b)
+    assert path.valid && path.errand==1 && path.pair==0 && path.back && path.left_mm==14816
+    assert b.ledger.energy==a.ledger.energy && b.ledger.home_charges==0
+    let c=motor_history_advance(f,b,[],back)
+    assert c.valid && c.legs==2 && c.position.state==.Home && c.balance.mm==25197
+    assert c.gap_ms==0 && c.home_ms==0 && c.balance.added==0
+    let gap=motor_history_sample(HomeFleet{},v,s,l,.Diary,back)
+    assert gap.valid && gap.gap_ms==back-leave && gap.legs==0 && gap.ledger.energy==l.energy
+    assert gap.ledger.home_charges==0 && gap.ledger.charges==0
+}
+
+test "Motor history excludes contiguous paid shifts from home charging" {
+    let f=HomeFleet{}
+    let v=motor_history_car()
+    let s=motor_history_ev()
+    let a=1798560000000i64
+    let l=motor_ledger(s,0,200,0,a-1000)
+    let rows=[CountyShift{vehicle:v,role:.RideHail,begin:a,end:a+3600000},
+        CountyShift{vehicle:v,role:.PassengerDelivery,begin:a+3600000,end:a+7200000}]
+    let q=MotorHistory{vehicle:v,spec:s,ledger:l,initial:l,source:.Parked,service:true}
+    let window=motor_history_clock(f,q,rows,l.at_ms)
+    assert window.until_ms==a && motor_history_window(mut q,window,l.at_ms)
+    let ride=motor_history_advance(f,q,rows,a)
+    assert ride.valid && ride.role==.RideHail && ride.position.state==.Calendar
+    let job=motor_history_advance(f,ride,rows,a+3600000)
+    assert job.role==.PassengerDelivery && job.ledger.energy==ride.ledger.energy
+    let handback=motor_history_advance(f,job,rows,a+7200000)
+    assert handback.position.state==.Home && handback.legs==0 && handback.gap_ms==7200000
+    assert handback.ledger.home_charges==1 && handback.ledger.energy==201*MOTOR_UNIT
+    let parked=motor_history_advance(f,handback,rows,a+7201000)
+    assert parked.home_ms==2000 && parked.ledger.home_charges==2
+    assert parked.balance.mm==0 && parked.balance.added==2*MOTOR_UNIT
+    assert !motor_history_seek(f,parked,a+7202000).valid
+}
+
+test "Motor history offer preview cannot buy fuel, invent a product or infer an away route" {
+    let v=motor_history_car()
+    let s=MotorSpec{key:v.key.to_i64(),kind:.Premium,capacity:50000,per_km:100}
+    let t=1798560000000i64
+    let l=motor_ledger(s,0,100,0,t)
+    let q=motor_history_sample(HomeFleet{},v,s,l,.Parked,t)
+    let p=motor_preferences(v.person.to_i64())
+    let empty=motor_history_choice(q,p,5000000,[])
+    assert empty.valid && empty.required && empty.site==0
+    let o=MotorOffer{site:42,eligible:true,legal:true,aki:87,to_mm:750000,extra_mm:100000,
+        eta_ms:30000,price:MotorQuote{mills:3500,at_ms:t,until_ms:t+3600000,modeled:true}}
+    assert motor_history_choice(q,p,5000000,[o]).site==0
+    o.aki=91
+    let choice=motor_history_choice(q,p,5000000,[o])
+    assert choice.valid && choice.site==42 && choice.price_mills==3500 && choice.dwell_ms>0
+    o.to_mm=1000001
+    assert motor_history_choice(q,p,5000000,[o]).site==0
+    o.to_mm=750000
+    o.legal=false
+    assert motor_history_choice(q,p,5000000,[o]).site==0
+    assert q.ledger==l && q.ledger.last_site==0 && q.balance.added==0
+    q.position.state=.Outside
+    assert !motor_history_choice(q,p,5000000,[o]).valid
+}
+
+test "Motor history rejects missing registration, separate owners and invalid baselines" {
+    let f=HomeFleet{}
+    let v=motor_history_car()
+    let a=1798560000000i64
+    assert !motor_history(f,v.key,a,a,true).valid
+    assert !motor_history(f,v.home,a,a,true).valid
+    assert !motor_history_seek(f,MotorHistory{},a).valid
+    let s=motor_history_ev()
+    let l=motor_start(s,a)
+    assert !motor_history_from(f,s,l,a-1).valid
+    assert !motor_history_from(f,s,l,MOTOR_HISTORY_LAST+1).valid
+    l.key+=1
+    assert !motor_history_from(f,s,l,a).valid
+    v.road=131040
+    assert motor_history_source(f,v,COUNTY_ROAD_START)==.External
+    v.road=0
+    v.work=.Taxi
+    assert motor_history_source(f,v,COUNTY_ROAD_START)==.External
+    v.work=.Household
+    v.holder=HOUSEHOLD_BASE+COUNTY_ROAD_END*16
+    assert motor_history_source(f,v,COUNTY_ROAD_START)==.External
+}

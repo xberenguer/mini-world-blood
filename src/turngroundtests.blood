@@ -1,0 +1,104 @@
+namespace projector
+
+test "LAS extra apron traces preserve separate chainage, vehicle roles and inside fades" {
+    let sum=0i32
+    for path in 4i32..SERVICE_PATHS {
+        let length=service_length(path)
+        sum+=length
+        let prev=service_pin(path,0)
+        let distance=0.0f64
+        for step in 1i32..=(length/200+1) {
+            let q=service_pin(path,step*200)
+            let d=std.f64.sqrt(gate_sq(gate_metres(q,prev)))
+            assert d<0.203
+            distance+=d
+            prev=q
+        }
+        assert std.f64.abs(distance-length.to_f64()*0.001)<0.22
+        let seen=false
+        for step in 0i64..360 {
+            let ms=1798315200000i64+1000*step
+            let run=service_run(path,ms)
+            if run.power<=0 {continue}
+            seen=true
+            assert (run.carts==0)==service_van(path) && run.power<=256
+            let tail=run.step+(if run.back {3780i32} else { -3780})*run.carts
+            assert tail>1500 && tail<length-1500 && run.step>1500 && run.step<length-1500
+        }
+        assert seen
+    }
+    assert sum==1352790 && service_length(3)==0 && service_length(19)==0
+    assert service_visible(6,south_pan(1780,742))
+    assert !service_visible(18,south_pan(1780,742))
+    let bend=service_pin(10,45343)
+    assert std.f64.abs(bend.x-2510.8295)<0.001 && std.f64.abs(bend.y-840.3832)<0.001
+}
+
+test "D41 equipment unloads before reload and is idle before the tow" {
+    let code=auto_seed(1798315200i64,33081)
+    assert code==993043
+    let v=GateVisit{code:code,span:1527000,power:256,model:turn_model(2)}
+    let push=1440000i64
+    assert turn_work(v,push,7).n==0
+    v.age=99043
+    let belt=turn_work(v,push,7)
+    assert belt.n==1 && belt.units[0].kind==.Belt && belt.units[0].hi<1.0
+    v.age=118043
+    let a=turn_work(v,push,7)
+    assert a.n==4 && a.units[1].kind==.Tractor && a.units[3].kind==.Trailer
+    assert a.units[0].hi>1.8 && a.units[0].b.y>=2.6
+    assert a.units[2].load==0 && a.units[3].load==0
+    assert a.units[1].power>0 && a.units[1].power<256
+    v.age=420000
+    let b=turn_work(v,push,7)
+    assert b.n==4 && b.units[2].load==256 && b.units[3].load==256
+    v.age=push-420000
+    let c=turn_work(v,push,7)
+    assert c.n==4 && c.units[2].load==256
+    v.age=push-118043
+    let d=turn_work(v,push,7)
+    assert d.n==4 && d.units[2].load==0
+    v.age=700000
+    let fill=turn_work(v,push,7)
+    assert fill.n==1 && fill.units[0].kind==.Hydrant && fill.units[0].b.y>9.0
+    v.age=push-56000
+    assert turn_work(v,push,7).n==0
+    v.age=push+10000
+    let t=turn_work(v,push,turn_clearance(57))
+    assert t.n==1 && t.units[0].kind==.Tug && t.units[0].b.y==0.0
+    assert turn_work(v,push,turn_clearance(59)).n==0
+    v.age=v.span
+    assert turn_work(v,push,7).n==0
+}
+
+test "Airport service casts respect the solar vector and spend no light at night" {
+    let out=Vec.filled(1280*832,0x888888u32)
+    let marks=[0u64;832]
+    turn_cast(mut out,mut marks,140.0,80.0,2.0,AircraftSun{},256)
+    assert marks[80]==0 && out[80*1280+140]==0x888888
+    turn_cast(mut out,mut marks,140.0,80.0,2.0,AircraftSun{x:2.0,y:1.0,power:1.0},256)
+    assert out[82*1280+144]!=0x888888 && out[80*1280+140]==0x888888
+    assert marks[82]&(1u64<<7)!=0
+}
+
+test "LAX reserves unbooked paint, hides service behind depth and omits the widebody belt" {
+    for key in [961i32,1089,1666] {assert turn_lax_fit(key)==0}
+    let v=GateVisit{code:501845,age:106845,span:7008798,power:256,model:turn_model(2)}
+    let work=turn_work(v,6975953,turn_lax_fit(512))
+    assert work.n==4
+    let pic=Vec.filled(1280*832,0x887870u32)
+    let depth=Vec.filled(1280*832,65535u16)
+    let jet=LaxFlight{de:1.0,phase:.Gate,model:v.model,weight:1.0}
+    turn_lax_ink(mut pic,depth,LaView{},jet,work,256,MapPin{x:0.2,y:0.9},256)
+    for y in 395u64..438 {
+        for x in 615u64..667 {assert pic[y*1280+x]==0x887870}
+    }
+    turn_lax_ink(mut pic,[],LaView{},jet,work,256,MapPin{},0)
+    let pixels=0i32
+    for y in 395u64..438 {
+        for x in 615u64..667 {if pic[y*1280+x]!=0x887870 {pixels+=1}}
+    }
+    assert pixels>3
+    v.model=airframe("B789","")
+    assert turn_work(v,6975953,7).n==0
+}

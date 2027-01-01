@@ -1,0 +1,99 @@
+namespace projector
+
+// These are ownership domains, not estimates of vehicle activity. A
+// different owner cannot be interpreted as a long stay on a home plug.
+@derive(Copy,Eq)
+enum MotorSource { Unknown, Neighborhood, Diary, Parked, External }
+
+@derive(Copy,Eq)
+struct MotorClock {
+    position:CountyPosition=CountyPosition{},until_ms:i64=0
+    role:CountyService=CountyService.Off
+}
+
+priv fn motor_history_source(f:HomeFleet,v:CountyVehicle,first:i32)->MotorSource {
+    if first<0 || v.key<=0 || v.number<=0 {return .Unknown}
+    if v.number>COUNTY_ACCESS || v.home<=0 || v.holder<HOUSEHOLD_BASE || v.road!=0 ||
+            v.work==.Taxi || (v.category!=.TruckVanBus && v.category!=.AutoRV) {return .External}
+    let i=(v.holder-HOUSEHOLD_BASE)/16
+    if i>=COUNTY_ROAD_END {return .External}
+    if i>=190000 && i<190064 {return .Parked}
+    if i<first || estate_slot(f.reg.estate,i)>=0 {
+        if v.key-v.holder>11 {return .Parked}
+        let s=home_stock(f,v.key)
+        if s.h.id!=v.holder || s.h.home!=v.home {return .Unknown}
+        if v.key-v.holder-8>=s.h.drivers {return .Parked}
+        return .Neighborhood
+    }
+    let a=county_day_claim(f.reg,v,first)
+    if a.claim==.Unknown {return .Unknown}
+    if a.claim==.Primary {return .Diary}
+    .Parked
+}
+
+priv fn motor_at_home(v:CountyVehicle,end:i64)->MotorClock {
+    MotorClock{position:CountyPosition{state:.Home,place:v.home},until_ms:end}
+}
+
+// home_stock_at uses the same admission, jitter, spacing and passage
+// rules as home_clock. Its next lookup can be at Pacific midnight. An
+// admitted leg, however, retains both original ends across that lookup.
+priv fn motor_local_clock(f:HomeFleet,v:CountyVehicle,ms:i64)->MotorClock {
+    let a=home_stock_at(f,v.key,ms)
+    if a.car!=v.key || a.stock.h.home!=v.home || a.until_ms<=ms {return MotorClock{}}
+    if a.phase==.Home {return motor_at_home(v,a.until_ms)}
+    if a.trip.car!=v.key || a.trip.person!=v.person {return MotorClock{}}
+    let t=a.trip.request
+    let p=CountyPosition{person:a.trip.person,purpose:a.kind,route:a.stock.route.to_i32()+1}
+    if a.phase==.Outbound {p.state=.Leaving;p.begin=t.leave;p.end=t.arrive}
+    else if a.phase==.Returning {p.state=.Returning;p.begin=t.exit;p.end=t.back}
+    else {p.state=.Outside;p.begin=t.arrive;p.end=t.exit}
+    MotorClock{position:p,until_ms:p.end}
+}
+
+priv fn motor_diary_clock(data:[u8],a:CountyDriver,v:CountyVehicle,ms:i64)->MotorClock {
+    let d=county_diary(a,county_dates(ms),.Regular)
+    let active=county_day_now(d,ms)
+    if active.car!=v.key || active.home!=v.home || active.person!=v.person {return MotorClock{}}
+    if active.slot>=0 {
+        // A missing companion, wrong day, escort or unregistered errand
+        // retains Calendar. Only errand_position can promote it to VHE1.
+        let p=errand_position(data,active,ms)
+        return MotorClock{position:p,until_ms:p.end}
+    }
+    let end=d.dates.until_ms
+    for w in d.slots {
+        if w.slot>=0 && w.leave>ms {end=std.num.min(end,w.leave)}
+    }
+    motor_at_home(v,end)
+}
+
+// A supplied, admitted service book replaces parked time. Binary seek
+// the one vehicle's current or next window, including adjacent shifts.
+// There is no inferred mileage, connection to a charger or paid stop.
+priv fn motor_duty_clock(c:MotorClock,v:CountyVehicle,rows:[CountyShift],ms:i64)->MotorClock {
+    if rows.len()==0 || c.position.state!=.Home {return c}
+    let lo=0u64
+    let hi=rows.len()
+    while lo<hi {
+        let k=lo+(hi-lo)/2
+        let row=rows[k]
+        if row.vehicle.key<v.key || (row.vehicle.key==v.key && row.end<=ms) {lo=k+1}
+        else {hi=k}
+    }
+    if lo>=rows.len() || rows[lo].vehicle.key!=v.key {return c}
+    let row=rows[lo]
+    if row.vehicle!=v || row.role==.Off || row.begin>=row.end {return MotorClock{}}
+    if row.begin>ms {return motor_at_home(v,std.num.min(c.until_ms,row.begin))}
+    MotorClock{position:CountyPosition{state:.Calendar,purpose:0,person:v.person,
+        begin:row.begin,end:row.end},until_ms:row.end,role:row.role}
+}
+
+priv fn motor_history_clock(f:HomeFleet,q:MotorHistory,rows:[CountyShift],ms:i64)->MotorClock {
+    let v=q.vehicle
+    if q.source==.Neighborhood {return motor_local_clock(f,v,ms)}
+    let c=MotorClock{}
+    if q.source==.Parked {c=motor_at_home(v,MOTOR_HISTORY_LAST+1)}
+    if q.source==.Diary {c=motor_diary_clock(f.errands,q.driver,v,ms)}
+    motor_duty_clock(c,v,rows,ms)
+}

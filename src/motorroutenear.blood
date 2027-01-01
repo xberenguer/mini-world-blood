@@ -1,0 +1,178 @@
+namespace projector
+
+// A geographic shortlist, never a list of reachable or open stations.
+// Keep each typed site once and preserve every qualifying lane as a bit
+// in its path mask. A real road graph may match a different alternative.
+@derive(Copy,Eq)
+struct MotorOpportunity {
+    path:i32= -1,mask:u32=0,in_gap_mm:i64=0,out_gap_mm:i64=0
+}
+
+@derive(Copy,Eq)
+struct MotorShortlist {
+    valid:bool=false,city:i32=0,key:i32=0,trip:i64=0
+    n:i32=0,paths:i32=0
+    items:[MotorOpportunity;27]=[MotorOpportunity{};27]
+}
+
+// Two minimum squared portal distances per path. Project each remaining
+// home knot only once. Never allocate per driver, date or frame.
+struct MotorRouteGaps {
+    moving:bool=false
+    enter:[f64;27]=[1.0e24;27],leave:[f64;27]=[1.0e24;27]
+}
+
+priv fn motor_route_utm_ok(p:MapPin)->bool {
+    p.x>=100000.0 && p.x<=900000.0 && p.y>=3000000.0 && p.y<=4500000.0
+}
+
+priv fn motor_route_gap(v:MotorVertex,p:MapPin,dx:f64,dy:f64,sq:f64)->f64 {
+    let x=v.e_cm.to_f64()/100.0-p.x
+    let y=v.n_cm.to_f64()/100.0-p.y
+    let t=std.f64.clamp((x*dx+y*dy)/sq,0.0,1.0)
+    let e=x-t*dx
+    let n=y-t*dy
+    e*e+n*n
+}
+
+priv fn motor_route_segment(mut g:MotorRouteGaps,r:MotorRoutes,city:i32,p:MapPin,q:MapPin)->bool {
+    if !motor_route_utm_ok(p) || !motor_route_utm_ok(q) {return false}
+    let dx=q.x-p.x
+    let dy=q.y-p.y
+    let sq=dx*dx+dy*dy
+    if sq==0.0 {return true}
+    g.moving=true
+    for i in 0u64..r.rows.len() {
+        if r.rows[i].city!=city {continue}
+        let first=r.rows[i].first
+        let n=r.rows[i].count
+        if n<5 || n>130 || first<0 || first>MOTOR_ROUTE_POINTS-n {return false}
+        let a=r.vertices[(first+1).to_u64()]
+        let b=r.vertices[(first+n-2).to_u64()]
+        g.enter[i]=std.f64.min(g.enter[i],motor_route_gap(a,p,dx,dy,sq))
+        g.leave[i]=std.f64.min(g.leave[i],motor_route_gap(b,p,dx,dy,sq))
+    }
+    true
+}
+
+priv fn motor_route_before(r:MotorRoutes,a:MotorOpportunity,b:MotorOpportunity)->bool {
+    let x=std.num.max(a.in_gap_mm,a.out_gap_mm)
+    let y=std.num.max(b.in_gap_mm,b.out_gap_mm)
+    if x!=y {return x<y}
+    let m=r.rows[a.path.to_u64()]
+    let n=r.rows[b.path.to_u64()]
+    let u=m.to_stop_mm+m.after_mm
+    let v=n.to_stop_mm+n.after_mm
+    if u!=v {u<v} else {a.path<b.path}
+}
+
+priv fn motor_route_collect(r:MotorRoutes,g:MotorRouteGaps,city:i32,radius_mm:i64)->MotorShortlist {
+    if radius_mm<0 || radius_mm>MOTOR_MAX_MM || motor_route_stamp(city)==0 {return MotorShortlist{}}
+    let result=MotorShortlist{valid:true,city:city}
+    if !g.moving {return result}
+    let radius=radius_mm.to_f64()/1000.0
+    let limit=radius*radius
+    for i in 0u64..r.rows.len() {
+        let a=r.rows[i]
+        if a.city!=city || g.enter[i]>limit || g.leave[i]>limit {continue}
+        let hit=MotorOpportunity{path:i.to_i32(),mask:1u32<<i.to_u32(),
+            in_gap_mm:(1000.0*std.f64.sqrt(g.enter[i])+0.5).to_i64(),
+            out_gap_mm:(1000.0*std.f64.sqrt(g.leave[i])+0.5).to_i64()}
+        result.paths+=1
+        let j=0u64
+        while j<result.n.to_u64() {
+            let prev=result.items[j]
+            let other=r.rows[prev.path.to_u64()]
+            if other.osm_type==a.osm_type && other.station==a.station {
+                let mask=hit.mask|prev.mask
+                if !motor_route_before(r,hit,prev) {hit=prev}
+                hit.mask=mask
+                break
+            }
+            j+=1
+        }
+        if j==result.n.to_u64() {result.n+=1}
+        // A better representative for a previously seen site can only
+        // move earlier. Tie-breaking never depends on camera position.
+        while j>0 && motor_route_before(r,hit,result.items[j-1]) {
+            result.items[j]=result.items[j-1]
+            j-=1
+        }
+        result.items[j]=hit
+    }
+    result
+}
+
+// Both cities use absolute EPSG 32611 coordinates in metres. The caller
+// supplies only the portion still ahead, in its actual travel order.
+fn motor_route_utm(r:MotorRoutes,city:i32,line:[MapPin],radius_mm:i64)->MotorShortlist {
+    if !motor_routes_ready(r) || motor_route_stamp(city)==0 || line.len()<2 ||
+            radius_mm<0 || radius_mm>MOTOR_MAX_MM {return MotorShortlist{}}
+    let gaps=MotorRouteGaps{}
+    for j in 1u64..line.len() {
+        if !motor_route_segment(mut gaps,r,city,line[j-1],line[j]) {return MotorShortlist{}}
+    }
+    motor_route_collect(r,gaps,city,radius_mm)
+}
+
+priv fn motor_route_vegas(pin:MapPin)->MapPin {
+    let v=planet_nevada(pin.x,pin.y,PLANET_NEAR)
+    let (e,n,_)=earth_weather_utm(v.lat,v.lon)
+    MapPin{x:e,y:n}
+}
+
+priv fn motor_route_remaining(r:MotorRoutes,data:[u8],path:MotorRoute,ms:i64,radius_mm:i64)->MotorShortlist {
+    let leg=path.leg
+    if !path.valid || path.key<=0 || path.trip<=0 || ms<path.trip || radius_mm<0 ||
+            radius_mm>MOTOR_MAX_MM || data.len()<24 || leg.first>=leg.last ||
+            leg.last>data.len()-12 || (leg.last-leg.first)%12!=0 {return MotorShortlist{}}
+    let age=ms-path.trip
+    if age>=home_mark_time(data,leg.last) {return MotorShortlist{}}
+    let gaps=MotorRouteGaps{}
+    let prior=motor_route_vegas(path.pin)
+    let at=leg.first
+    let elapsed=0i64
+    while at<leg.last {
+        at+=12
+        let next=home_mark_time(data,at)
+        if next<=elapsed || next>HOME_MAX_MS {return MotorShortlist{}}
+        elapsed=next
+        if next<=age {continue}
+        let pin=MapPin{x:rim_word(data,at).to_f64()/64.0,y:rim_word(data,at+4).to_f64()/64.0}
+        let point=motor_route_vegas(pin)
+        if !motor_route_segment(mut gaps,r,1,prior,point) {return MotorShortlist{}}
+        prior=point
+    }
+    let list=motor_route_collect(r,gaps,1,radius_mm)
+    list.key=path.key
+    list.trip=path.trip
+    list
+}
+
+// Prefer the funded history. It rejects an unmapped interval, stale
+// edition, exhausted vehicle or a still-parked car without a route.
+fn motor_route_near(r:MotorRoutes,f:HomeFleet,q:MotorHistory,radius_mm:i64)->MotorShortlist {
+    if !motor_routes_ready(r) {return MotorShortlist{}}
+    let path=motor_history_route(f,q)
+    if !path.valid {return MotorShortlist{}}
+    if path.errand>0 {return motor_route_remaining(r,f.errands,path,q.at_ms,radius_mm)}
+    motor_route_remaining(r,f.raw,path,q.at_ms,radius_mm)
+}
+
+// Schedule-only adapter for an existing admitted VNH1 booking. Do not
+// infer energy, eligibility or a new booking from a renderer token.
+fn motor_route_trip(r:MotorRoutes,f:HomeFleet,trip:HomeTrip,ms:i64,radius_mm:i64)->MotorShortlist {
+    if !motor_routes_ready(r) || !home_sized(f.raw) || trip.car<=0 || trip.route<0 ||
+            trip.route.to_u64()>=home_pairs(f.raw) || trip.begin<=0 || ms<trip.begin ||
+            ms<MOTOR_HISTORY_FIRST || ms>MOTOR_HISTORY_LAST {return MotorShortlist{}}
+    let a=home_stock_at(f,trip.car,ms)
+    if a.car!=trip.car || a.trip.car!=trip.car || a.stock.route.to_i32()!=trip.route ||
+            a.kind!=trip.kind || (trip.back && a.phase!=.Returning) ||
+            (!trip.back && a.phase!=.Outbound) {return MotorShortlist{}}
+    let start=if trip.back {a.trip.request.exit} else {a.trip.request.leave}
+    let leg=home_leg(f.raw,trip.route.to_u64(),trip.back)
+    if start!=trip.begin || leg.first!=trip.first || leg.last!=trip.last {return MotorShortlist{}}
+    let p=home_point(f.raw,leg,ms-start).p
+    let path=MotorRoute{valid:true,key:trip.car,trip:start,leg:leg,pin:MapPin{x:p.x,y:p.y}}
+    motor_route_remaining(r,f.raw,path,ms,radius_mm)
+}

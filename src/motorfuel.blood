@@ -1,0 +1,208 @@
+namespace projector
+
+// One fixed-point scale for mL and usable Wh. An integral mL/km or Wh/km
+// consumes exactly 36 ticks/mm. One watt delivers 10 ticks/ms. No loss
+// to rounding, even on a long series of single-millimetre observations.
+const MOTOR_UNIT:i64=36000000
+const MOTOR_MAX_MM:i64=10000000000000
+const MOTOR_MAX_MS:i64=300000000000000
+const MOTOR_J1772:i32=1
+const MOTOR_CCS1:i32=2
+const MOTOR_NACS_AC:i32=4
+const MOTOR_NACS_DC:i32=8
+const MOTOR_CHADEMO:i32=16
+
+@derive(Copy,Eq)
+enum MotorKind { Regular, Premium, Diesel, Electric }
+
+@derive(Copy,Eq)
+struct MotorSpec {
+    key:i64=0,kind:MotorKind=MotorKind.Regular
+    capacity:i32=0,per_km:i32=0
+    def_capacity:i32=0,def_per_km:i32=0
+    plugs:i32=0,watts:i32=0,ac_watts:i32=11000
+    home_watts:i32=0,home_target:i32=800
+}
+
+// Keep these parameters outside persistent vehicle state. A relief
+// driver can have different preferences without acquiring another tank.
+@derive(Copy,Eq)
+struct MotorPrefs {
+    reserve_mm:i64=50000000,detour_mm:i64=12000000,target:i32=900
+    price_weight:i32=1000,km_mills:i32=150,minute_mills:i32=100
+    site:i64=0,brand:i64=0,site_bonus:i32=0,brand_bonus:i32=0
+}
+
+// Persist as a whole, including the cursor. The last site is a successful
+// public transaction. A plan or home charge never becomes a station visit.
+@derive(Copy,Eq)
+struct MotorLedger {
+    key:i64=0,equipment:i64=0
+    odometer_mm:i64=0,energy:i64=0,def_energy:i64=0
+    trip:i64=0,trip_mm:i64=0,at_ms:i64=0
+    last_site:i64=0,last_brand:i64=0
+    fills:i32=0,def_fills:i32=0,charges:i32=0,home_charges:i32=0
+    kind:MotorKind=MotorKind.Regular,closed:bool=false
+}
+
+@inline
+fn motor_seed(key:i64,salt:i32)->i32 {
+    auto_seed((key^(key>>32))&4294967295,salt)
+}
+
+// Scenario defaults only. Neither the vehicle mix nor an initial fill
+// claims an observed purchase, fuel grade, battery or home installation.
+fn motor_spec(key:i64,truck:bool,home:bool)->MotorSpec {
+    if key<=0 {return MotorSpec{}}
+    let pick=motor_seed(key,8641)%1000
+    let tank=motor_seed(key,8642)
+    let rate=motor_seed(key,8643)
+    let s=MotorSpec{key:key,capacity:42000+tank%24001,per_km:59+rate%54}
+    if truck {s.capacity=80000+tank%44001;s.per_km=131+rate%85}
+    if pick<(if truck {45i32} else {105}) {
+        s.kind=.Electric
+        s.capacity=if truck {104000+tank%84001} else {45000+tank%49001}
+        s.per_km=if truck {275+rate%176} else {143+rate%92}
+        let plug=motor_seed(key,8644)%100
+        s.plugs=if plug<47 {MOTOR_NACS_AC|MOTOR_NACS_DC}
+            else if plug<96 {MOTOR_J1772|MOTOR_CCS1} else {MOTOR_J1772|MOTOR_CHADEMO}
+        s.watts=if plug>=96 {50000} else {90000+10000*(motor_seed(key,8645)%17)}
+        s.ac_watts=if plug>=96 {6600} else {11000}
+        if home {
+            let outlet=motor_seed(key,8646)%10
+            s.home_watts=if outlet<2 {1440} else if outlet<8 {7200} else {9600}
+            s.home_target=750+50*(motor_seed(key,8647)%5)
+        }
+    } else if pick<(if truck {665i32} else {129}) {
+        s.kind=.Diesel
+        if truck {
+            s.capacity=100000+tank%280001
+            s.per_km=140+rate%240
+            if motor_seed(key,8648)%10!=0 {
+                s.def_capacity=12000+motor_seed(key,8649)%20001
+                s.def_per_km=std.num.max(2,s.per_km*(20+motor_seed(key,8650)%24)/1000)
+            }
+        }
+    } else if pick<(if truck {705i32} else {281}) {
+        s.kind=.Premium
+    }
+    s
+}
+
+fn motor_preferences(driver:i64)->MotorPrefs {
+    if driver<=0 {return MotorPrefs{}}
+    let pick=motor_seed(driver,8651)%100
+    let p=MotorPrefs{reserve_mm:(22+motor_seed(driver,8652)%74).to_i64()*1000000,
+        target:640+motor_seed(driver,8653)%361}
+    p.price_weight=if pick<16 {80+motor_seed(driver,8654)%221}
+        else if pick<84 {550+motor_seed(driver,8654)%701} else {1550+motor_seed(driver,8654)%951}
+    p.km_mills=if pick>=84 {40+motor_seed(driver,8655)%66} else {115+motor_seed(driver,8655)%261}
+    p.minute_mills=if pick>=84 {24+motor_seed(driver,8656)%62} else {85+motor_seed(driver,8656)%325}
+    p.detour_mm=(if pick>=84 {32+motor_seed(driver,8657)%39} else {4+motor_seed(driver,8657)%15}).to_i64()*1000000
+    let loyalty=motor_seed(driver,8658)%100
+    if loyalty<35 {p.brand_bonus=550+motor_seed(driver,8659)%2551}
+    else if loyalty<62 {p.site_bonus=900+motor_seed(driver,8659)%4201}
+    p
+}
+
+fn motor_spec_valid(s:MotorSpec)->bool {
+    if s.key<=0 || s.capacity<1 || s.capacity>2000000 || s.per_km<1 || s.per_km>10000 ||
+            s.def_capacity<0 || s.def_capacity>200000 || s.def_per_km<0 || s.def_per_km>1000 ||
+            (s.def_capacity==0)!=(s.def_per_km==0) || (s.def_capacity>0 && s.kind!=.Diesel) {return false}
+    if s.kind!=.Electric {return s.plugs==0 && s.watts==0 && s.home_watts==0}
+    s.plugs>0 && s.plugs<=31 && s.watts>0 && s.watts<=2000000 &&
+        s.ac_watts>0 && s.ac_watts<=100000 && s.home_watts>=0 && s.home_watts<=100000 &&
+        (s.home_watts==0 || (s.plugs&(MOTOR_J1772|MOTOR_NACS_AC))!=0) &&
+        s.home_target>=1 && s.home_target<=1000
+}
+
+// Replaying a vehicle under a different tank or burn rate would break
+// conservation. The four bounded fields fit exactly in 21+14+18+10 bits.
+@inline
+priv fn motor_equipment(s:MotorSpec)->i64 {
+    let main=s.capacity.to_i64()*16384+s.per_km.to_i64()
+    (main*262144+s.def_capacity.to_i64())*1024+s.def_per_km.to_i64()
+}
+
+fn motor_valid(s:MotorSpec,l:MotorLedger)->bool {
+    motor_spec_valid(s) && l.key==s.key && l.kind==s.kind && l.equipment==motor_equipment(s) &&
+        l.odometer_mm>=0 && l.odometer_mm<=MOTOR_MAX_MM &&
+        l.energy>=0 && l.energy<=s.capacity.to_i64()*MOTOR_UNIT &&
+        l.def_energy>=0 && l.def_energy<=s.def_capacity.to_i64()*MOTOR_UNIT &&
+        l.trip>=0 && l.trip_mm>=0 && l.trip_mm<=l.odometer_mm && (l.trip!=0 || l.trip_mm==0) &&
+        l.at_ms>=0 && l.at_ms<=MOTOR_MAX_MS && l.last_site>=0 && l.last_brand>=0 &&
+        l.fills>=0 && l.def_fills>=0 && l.charges>=0 && l.home_charges>=0 &&
+        (s.def_capacity>0 || l.def_fills==0) && (s.kind!=.Electric || l.fills==0) &&
+        (s.kind==.Electric || (l.charges==0 && l.home_charges==0))
+}
+
+fn motor_ledger(s:MotorSpec,odometer_mm:i64,main:i32,def_ml:i32,at_ms:i64)->MotorLedger {
+    if !motor_spec_valid(s) || main<0 || main>s.capacity || def_ml<0 || def_ml>s.def_capacity ||
+            odometer_mm<0 || odometer_mm>MOTOR_MAX_MM || at_ms<0 || at_ms>MOTOR_MAX_MS {
+        return MotorLedger{}
+    }
+    MotorLedger{key:s.key,kind:s.kind,equipment:motor_equipment(s),odometer_mm:odometer_mm,at_ms:at_ms,
+        energy:main.to_i64()*MOTOR_UNIT,def_energy:def_ml.to_i64()*MOTOR_UNIT}
+}
+
+fn motor_start(s:MotorSpec,at_ms:i64)->MotorLedger {
+    if !motor_spec_valid(s) {return MotorLedger{}}
+    let main=(s.capacity.to_i64()*(140+motor_seed(s.key,8661)%841).to_i64()/1000).to_i32()
+    let fluid=(s.def_capacity.to_i64()*(170+motor_seed(s.key,8662)%811).to_i64()/1000).to_i32()
+    motor_ledger(s,0,main,fluid,at_ms)
+}
+
+@inline
+fn motor_left_mm(s:MotorSpec,energy:i64,fluid:i64)->i64 {
+    let main=energy/(36*s.per_km.to_i64())
+    if s.def_per_km==0 {main} else {std.num.min(main,fluid/(36*s.def_per_km.to_i64()))}
+}
+
+fn motor_range_mm(s:MotorSpec,l:MotorLedger)->i64 {
+    if !motor_valid(s,l) {return 0}
+    std.num.min(MOTOR_MAX_MM-l.odometer_mm,motor_left_mm(s,l.energy,l.def_energy))
+}
+
+// Cumulative distance along one monotonically numbered physical leg.
+// A repeated frame, earlier clock or alias of a retired trip adds nothing.
+// Clamp before multiplying, including for adversarially large distances.
+fn motor_drive(mut l:MotorLedger,s:MotorSpec,trip:i64,mm:i64,at_ms:i64)->i64 {
+    if !motor_valid(s,l) || trip<=0 || trip<l.trip || mm<=0 || at_ms<=l.at_ms ||
+            at_ms>MOTOR_MAX_MS || (trip==l.trip && (l.closed || mm<=l.trip_mm)) {return 0}
+    let previous=if trip==l.trip {l.trip_mm} else {0i64}
+    let available=std.num.min(MOTOR_MAX_MM-l.odometer_mm,motor_left_mm(s,l.energy,l.def_energy))
+    let accepted=std.num.min(available,mm-previous)
+    l.energy-=accepted*(36*s.per_km.to_i64())
+    l.def_energy-=accepted*(36*s.def_per_km.to_i64())
+    l.odometer_mm+=accepted
+    l.trip=trip
+    l.trip_mm=previous+accepted
+    l.closed=accepted==available
+    l.at_ms=at_ms
+    accepted
+}
+
+// A saved pair of readings is sufficient for exact consumption and net
+// deliveries, even over several stops. No lifetime receipt list required.
+@derive(Copy,Eq)
+struct MotorBalance {
+    valid:bool=false,mm:i64=0,used:i64=0,def_used:i64=0,added:i64=0,def_added:i64=0
+    fills:i32=0,def_fills:i32=0,charges:i32=0,home_charges:i32=0
+}
+
+fn motor_balance(s:MotorSpec,a:MotorLedger,b:MotorLedger)->MotorBalance {
+    if !motor_valid(s,a) || !motor_valid(s,b) || b.at_ms<a.at_ms || (b.at_ms==a.at_ms && b!=a) ||
+            b.odometer_mm<a.odometer_mm || b.trip<a.trip || b.fills<a.fills || b.def_fills<a.def_fills ||
+            b.charges<a.charges || b.home_charges<a.home_charges {return MotorBalance{}}
+    let mm=b.odometer_mm-a.odometer_mm
+    if (a.trip==b.trip && (b.trip_mm-a.trip_mm!=mm || (a.closed && mm!=0))) ||
+            (a.trip!=b.trip && b.trip_mm>mm) {return MotorBalance{}}
+    let used=mm*(36*s.per_km.to_i64())
+    let fluid=mm*(36*s.def_per_km.to_i64())
+    let added=used+b.energy-a.energy
+    let refill=fluid+b.def_energy-a.def_energy
+    if added<0 || refill<0 {return MotorBalance{}}
+    MotorBalance{valid:true,mm:mm,used:used,def_used:fluid,added:added,def_added:refill,
+        fills:b.fills-a.fills,def_fills:b.def_fills-a.def_fills,
+        charges:b.charges-a.charges,home_charges:b.home_charges-a.home_charges}
+}

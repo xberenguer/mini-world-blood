@@ -1,0 +1,146 @@
+namespace projector
+
+// Which mapped sites are worth asking for a real product offer? RFA1
+// labels families only. This result never satisfies an access, delivery,
+// equipment, grade, charging-mode, range, price or road-connection gate.
+priv fn motor_route_family(a:MotorApproach,s:MotorSpec,fluid:bool)->bool {
+    let tag=a.site
+    if fluid {
+        // def, adblue and diesel_exhaust_fluid, distinct from diesel fuel.
+        return a.kind==1 && s.kind==.Diesel && s.def_capacity>0 &&
+            (motor_route_fuel(tag,36) || motor_route_fuel(tag,37) || motor_route_fuel(tag,38))
+    }
+    if s.kind!=.Electric {
+        // The gasoline tag can prompt a grade enquiry for either engine.
+        // It cannot supply a numerical AKI or approve a premium purchase.
+        if a.kind!=1 {return false}
+        if s.kind==.Diesel {return motor_route_fuel(tag,1)}
+        return motor_route_fuel(tag,0)
+    }
+    if a.kind!=2 {return false}
+    let plug=s.plugs
+    if (plug&(MOTOR_NACS_AC|MOTOR_NACS_DC))!=0 && motor_route_socket(tag,0) {return true}
+    if (plug&MOTOR_CCS1)!=0 && motor_route_socket(tag,1) {return true}
+    if (plug&MOTOR_CHADEMO)!=0 && motor_route_socket(tag,2) {return true}
+    (plug&MOTOR_J1772)!=0 &&
+        (motor_route_socket(tag,3) || motor_route_socket(tag,4) || motor_route_socket(tag,7))
+}
+
+// Reuse a geographic search without rescanning the trip. Keep the best
+// portal pair, its ordering and every qualifying lane of a retained site.
+// Reject inconsistent groups instead of reusing stale representative gaps.
+fn motor_route_queries(r:MotorRoutes,near:MotorShortlist,s:MotorSpec,fluid:bool)->MotorShortlist {
+    if !motor_routes_ready(r) || !near.valid || !motor_spec_valid(s) ||
+            motor_route_stamp(near.city)==0 || near.n<0 || near.n>near.paths ||
+            near.paths>MOTOR_ROUTE_ROWS || near.key<0 || near.trip<0 ||
+            (near.key==0)!=(near.trip==0) ||
+            (near.key>0 && (near.city!=1 || s.key!=near.key.to_i64())) {return MotorShortlist{}}
+    let result=MotorShortlist{valid:true,city:near.city,key:near.key,trip:near.trip}
+    let seen=0u32
+    let paths=0i32
+    for j in 0i32..near.n {
+        let hit=near.items[j.to_u64()]
+        let a=motor_route_at(r,hit.path)
+        if hit.path<0 || hit.path>=MOTOR_ROUTE_ROWS || a.index!=hit.path || a.city!=near.city ||
+                hit.in_gap_mm<0 || hit.out_gap_mm<0 || (seen&hit.mask)!=0 ||
+                (hit.mask&(1u32<<hit.path.to_u32()))==0 {return MotorShortlist{}}
+        seen=seen|hit.mask
+        let count=0i32
+        let bits=hit.mask
+        let k=0i32
+        while bits!=0 {
+            if k>=MOTOR_ROUTE_ROWS {return MotorShortlist{}}
+            if (bits&1)!=0 {
+                let b=r.rows[k.to_u64()]
+                if b.index!=k || b.city!=a.city || b.osm_type!=a.osm_type ||
+                        b.station!=a.station || b.version!=a.version ||
+                        b.kind!=a.kind || b.site!=a.site {return MotorShortlist{}}
+                count+=1
+            }
+            bits=bits>>1
+            k+=1
+        }
+        paths+=count
+        if motor_route_family(a,s,fluid) {
+            result.items[result.n.to_u64()]=hit
+            result.n+=1
+            result.paths+=count
+        }
+    }
+    if paths!=near.paths {return MotorShortlist{}}
+    result
+}
+
+// On-demand integration probe. The generous radius selects every row in
+// its own city. No geometry, offer, stock or travel state is modified.
+fn motor_route_query_smoke(r:MotorRoutes)->bool {
+    if !motor_routes_ready(r) {return false}
+    let s=MotorSpec{key:1,kind:MotorKind.Diesel,capacity:90000,per_km:170,
+        def_capacity:12000,def_per_km:6}
+    let ev=MotorSpec{key:2,kind:MotorKind.Electric,capacity:72000,per_km:185,
+        watts:150000,plugs:MOTOR_J1772}
+    let line=[motor_route_point(r,0,0).pin,motor_route_point(r,0,1000).pin]
+    let nv=motor_route_utm(r,1,line,1000000000)
+    let gas=motor_route_queries(r,nv,s,false)
+    let fluid=motor_route_queries(r,nv,s,true)
+    if !gas.valid || gas.n!=1 || gas.paths!=7 || gas.items[0].mask!=0x3f8 ||
+            !fluid.valid || fluid.n!=0 || motor_route_queries(r,nv,ev,false).n!=0 {return false}
+    ev.plugs=MOTOR_NACS_DC
+    let fast=motor_route_queries(r,nv,ev,false)
+    if !fast.valid || fast.n!=6 || fast.paths!=7 {return false}
+    let west=[motor_route_point(r,14,0).pin,motor_route_point(r,14,1000).pin]
+    let la=motor_route_utm(r,2,west,1000000000)
+    ev.plugs=MOTOR_J1772
+    let ac=motor_route_queries(r,la,ev,false)
+    ev.plugs=MOTOR_CCS1
+    let dc=motor_route_queries(r,la,ev,false)
+    ev.plugs=MOTOR_CHADEMO
+    let other=motor_route_queries(r,la,ev,false)
+    if !ac.valid || ac.n!=1 || ac.items[0].path!=24 || !dc.valid || dc.n!=2 ||
+            dc.paths!=2 || !other.valid || other.n!=1 || other.items[0].path!=25 {return false}
+    let broken=gas
+    broken.items[0].mask=broken.items[0].mask|1
+    broken.paths+=1
+    if motor_route_queries(r,broken,s,false).valid {return false}
+    broken=gas
+    broken.key=2
+    broken.trip=1234
+    !motor_route_queries(r,broken,s,false).valid
+}
+
+test "Motor route enquiries keep source socket numbers separate from vehicle masks" {
+    let ev=MotorSpec{key:1,kind:MotorKind.Electric,capacity:64000,per_km:155,
+        watts:125000,plugs:MOTOR_J1772}
+    let a=MotorApproach{kind:2,site:MotorServices{sockets:1}}
+    assert !motor_route_family(a,ev,false)
+    ev.plugs=MOTOR_NACS_AC
+    assert motor_route_family(a,ev,false) && !motor_route_family(a,ev,true)
+    ev.plugs=MOTOR_NACS_DC
+    assert motor_route_family(a,ev,false)
+    a.site.sockets=16
+    assert !motor_route_family(a,ev,false)
+    ev.plugs=MOTOR_J1772
+    assert motor_route_family(a,ev,false)
+    a.site.sockets=6
+    assert !motor_route_family(a,ev,false)
+    ev.plugs=MOTOR_CHADEMO
+    assert motor_route_family(a,ev,false)
+    a.site.sockets=0
+    a.unit.sockets=4
+    assert !motor_route_family(a,ev,false)
+}
+
+test "Motor route fuel questions never infer DEF, grade or a confirmed unit" {
+    let a=MotorApproach{index:3,kind:1,terminal:3,site:MotorServices{fuel_lo:3}}
+    let s=MotorSpec{key:9,kind:MotorKind.Premium,capacity:55000,per_km:99}
+    assert motor_route_family(a,s,false) && !motor_route_screen(a,MotorRouteChecks{})
+    s.kind=.Diesel
+    s.def_capacity=9000
+    s.def_per_km=5
+    assert motor_route_family(a,s,false) && !motor_route_family(a,s,true)
+    a.site.fuel_hi=16
+    assert motor_route_family(a,s,true)
+    a.site.fuel_lo=1
+    assert !motor_route_family(a,s,false)
+    assert !motor_route_queries(MotorRoutes{},MotorShortlist{},s,true).valid
+}

@@ -1,0 +1,110 @@
+namespace projector
+
+// All prices have an explicit basis and validity interval. The caller
+// supplies the quotes. No station name, availability feed or current price
+// can be inferred from a vehicle's fuel preference.
+@derive(Copy,Eq)
+enum MotorFresh { Unknown, Future, Expired, Modeled, Dated }
+
+@derive(Copy,Eq)
+struct MotorQuote {
+    mills:i32= -1,at_ms:i64=0,until_ms:i64=0,modeled:bool=false
+}
+
+// Each row is one reachable service option, with an optional DEF offer.
+// to_mm is the measured approach, extra_mm the total legal detour over
+// the direct path to the same next safe waypoint. Neither is a radius.
+// Stock limits are whole units per visit. -1 leaves allocation to the host.
+@derive(Copy,Eq)
+struct MotorOffer {
+    site:i64=0,brand:i64=0,eligible:bool=false,legal:bool=false
+    to_mm:i64= -1,extra_mm:i64= -1,eta_ms:i64=0,wait_ms:i64=0
+    aki:i32=0,diesel:bool=false,has_def:bool=false
+    plugs:i32=0,watts:i32=0,ml_s:i32=600,def_ml_s:i32=125
+    supply:i32= -1,def_supply:i32= -1
+    price:MotorQuote=MotorQuote{},def_price:MotorQuote=MotorQuote{}
+}
+
+@derive(Copy,Eq)
+struct MotorPlan {
+    valid:bool=false,required:bool=false,wanted:bool=false,slot:i32= -1
+    kind:MotorKind=MotorKind.Regular
+    key:i64=0,site:i64=0,brand:i64=0,made_ms:i64=0
+    to_mm:i64=0,extra_mm:i64=0,after_mm:i64=0
+    arrival_mm:i64=0,arrival_energy:i64=0,arrival_def:i64=0
+    target:i64=0,def_target:i64=0,connector:i32=0,aki:i32=0
+    dwell_ms:i64=0,short_mm:i64=0,score:i64=0
+    price_mills:i32= -1,def_mills:i32= -1
+}
+
+@derive(Copy,Eq)
+struct MotorPayment {
+    known:bool=false,modeled:bool=false
+    main_status:MotorFresh=MotorFresh.Unknown,def_status:MotorFresh=MotorFresh.Unknown
+    main:i64=0,def_energy:i64=0
+    main_mills:i64= -1,def_mills:i64= -1,total_mills:i64= -1
+}
+
+// The interval is half open. Even an explicitly free offer requires a
+// valid source time. A missing or stale quote cannot earn a discount.
+fn motor_freshness(q:MotorQuote,at_ms:i64)->MotorFresh {
+    if q.mills<0 || q.mills>1000000 || q.at_ms<0 || q.until_ms<=q.at_ms ||
+            q.until_ms>MOTOR_MAX_MS || at_ms<0 || at_ms>MOTOR_MAX_MS {return .Unknown}
+    if at_ms<q.at_ms {return .Future}
+    if at_ms>=q.until_ms {return .Expired}
+    if q.modeled {.Modeled} else {.Dated}
+}
+
+@inline
+fn motor_priced(f:MotorFresh)->bool {f==.Modeled || f==.Dated}
+
+// USD mills per US gallon (3785.411784 mL) or per kWh. Divide first
+// so a large truck, a very high quote and fractional stock all fit i64.
+fn motor_cost(ticks:i64,mills:i32,electric:bool)->i64 {
+    if ticks<0 || ticks>2000000*MOTOR_UNIT || mills<0 || mills>1000000 {return -1}
+    let size=if electric {36000000000i64} else {136274824224i64}
+    let price=mills.to_i64()
+    (ticks/size)*price+((ticks%size)*price+size/2)/size
+}
+
+// AC and DC are independent capabilities, even for a shared plug
+// shape. An adapter counts only when explicitly present in the mask.
+fn motor_connector(s:MotorSpec,o:MotorOffer)->i32 {
+    if s.kind!=.Electric || s.plugs<1 || s.plugs>31 || o.plugs<1 || o.plugs>31 ||
+            o.watts<1 || o.watts>2000000 {return 0}
+    let mask=s.plugs&o.plugs
+    if (mask&MOTOR_CCS1)!=0 {return MOTOR_CCS1}
+    if (mask&MOTOR_NACS_DC)!=0 {return MOTOR_NACS_DC}
+    if (mask&MOTOR_CHADEMO)!=0 {return MOTOR_CHADEMO}
+    if (mask&MOTOR_J1772)!=0 {return MOTOR_J1772}
+    if (mask&MOTOR_NACS_AC)!=0 {return MOTOR_NACS_AC}
+    0
+}
+
+fn motor_power(s:MotorSpec,o:MotorOffer)->i32 {
+    let plug=motor_connector(s,o)
+    if plug==0 {return 0}
+    let watts=std.num.min(s.watts,o.watts)
+    if plug==MOTOR_J1772 || plug==MOTOR_NACS_AC {std.num.min(watts,s.ac_watts)} else {watts}
+}
+
+fn motor_product(s:MotorSpec,o:MotorOffer)->bool {
+    if o.supply==0 {return false}
+    if s.kind==.Electric {return motor_power(s,o)>0}
+    if o.ml_s<=0 || o.ml_s>10000 {return false}
+    if s.kind==.Diesel {return o.diesel}
+    let minimum=if s.kind==.Premium {91i32} else {87}
+    o.aki>=minimum && o.aki<=120
+}
+
+fn motor_fluid(s:MotorSpec,o:MotorOffer)->bool {
+    s.kind==.Diesel && s.def_capacity>0 && o.has_def && o.def_supply!=0 &&
+        o.def_ml_s>0 && o.def_ml_s<=10000
+}
+
+fn motor_access(o:MotorOffer)->bool {
+    o.site>0 && o.brand>=0 && o.eligible && o.legal &&
+        o.to_mm>=0 && o.to_mm<=MOTOR_MAX_MM && o.extra_mm>=0 && o.extra_mm<=MOTOR_MAX_MM &&
+        o.eta_ms>=0 && o.eta_ms<=MOTOR_MAX_MS && o.wait_ms>=0 && o.wait_ms<=86400000 &&
+        o.supply>= -1 && o.supply<=2000000 && o.def_supply>= -1 && o.def_supply<=200000
+}

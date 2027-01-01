@@ -1,0 +1,195 @@
+namespace projector
+
+// One vehicle, one fixed epoch. These values are never attached to the
+// entire roster. An inspection can be discarded and reconstructed from
+// the same admitted packs, equipment, opening reading and scenario.
+const MOTOR_HISTORY_FIRST:i64=1577836800000
+const MOTOR_HISTORY_LAST:i64=4102444800000
+
+@derive(Copy,Eq)
+struct MotorCheckpoint {
+    ledger:MotorLedger=MotorLedger{}
+    tour_mm:i64=0,home_ms:i64=0,gap_ms:i64=0,aisle_ms:i64=0
+    legs:i32=0
+}
+
+@derive(Copy,Eq)
+struct MotorEdition {
+    routes:u64=0,drivers:u64=0,estate:u64=0,passage:u64=0,errands:u64=0
+}
+
+@derive(Copy,Eq)
+struct MotorHistory {
+    valid:bool=false,blocked:bool=false,service:bool=false
+    vehicle:CountyVehicle=CountyVehicle{},spec:MotorSpec=MotorSpec{}
+    source:MotorSource=MotorSource.Unknown,driver:CountyDriver=CountyDriver{}
+    position:CountyPosition=CountyPosition{},role:CountyService=CountyService.Off
+    initial:MotorLedger=MotorLedger{},ledger:MotorLedger=MotorLedger{}
+    balance:MotorBalance=MotorBalance{}
+    outbound:MotorExtent=MotorExtent{},inbound:MotorExtent=MotorExtent{}
+    at_ms:i64=0,until_ms:i64=0
+    legs:i32=0,leg_mm:i64=0,leg_total_mm:i64=0,tour_mm:i64=0
+    home_ms:i64=0,gap_ms:i64=0,aisle_ms:i64=0
+    // Base is the last committed boundary, before the current interval.
+    // The projection above can be sampled again without splitting a stay.
+    base:MotorCheckpoint=MotorCheckpoint{},edition:MotorEdition=MotorEdition{}
+}
+
+// Companion editions have unique accepted sizes. The original loaders
+// own all CRC checks. Never hash an entire fleet again on a seek.
+priv fn motor_history_edition(f:HomeFleet)->MotorEdition {
+    MotorEdition{routes:f.raw.len(),drivers:f.cars.len(),estate:f.reg.estate.rank.len(),
+        passage:f.spacing.passage.len(),errands:f.errands.len()}
+}
+
+priv fn motor_checkpoint(q:MotorHistory)->MotorCheckpoint {
+    MotorCheckpoint{ledger:q.ledger,tour_mm:q.tour_mm,home_ms:q.home_ms,
+        gap_ms:q.gap_ms,aisle_ms:q.aisle_ms,legs:q.legs}
+}
+
+// Reject a cursor paired with another registration or a different
+// physical ledger, including an otherwise valid stale checkpoint.
+priv fn motor_history_bound(q:MotorHistory)->bool {
+    q.valid && q.spec.key==q.vehicle.key.to_i64() && motor_valid(q.spec,q.initial) &&
+        motor_valid(q.spec,q.base.ledger) && motor_valid(q.spec,q.ledger) &&
+        q.initial.at_ms<=q.base.ledger.at_ms && q.base.ledger.at_ms<=q.ledger.at_ms &&
+        q.ledger.at_ms<=q.at_ms && (q.blocked || q.ledger.at_ms==q.at_ms)
+}
+
+priv fn motor_history_window(mut q:MotorHistory,c:MotorClock,ms:i64)->bool {
+    let p=c.position
+    if p.state==.Unknown || c.until_ms<=ms || (p.state!=.Home &&
+            (p.begin>ms || p.end!=c.until_ms)) {return false}
+    // Midnight only asks the calendar for another look. It is neither
+    // an unplug event nor a new home charging session.
+    if q.position.state!=.Home || p.state!=.Home {q.base=motor_checkpoint(q)}
+    q.position=p
+    q.until_ms=c.until_ms
+    q.role=c.role
+    true
+}
+
+priv fn motor_history_project(mut q:MotorHistory,f:HomeFleet,end:i64)->bool {
+    let a=q.base
+    let begin=a.ledger.at_ms
+    if end<begin || end>q.until_ms {return false}
+    q.ledger=a.ledger
+    q.legs=a.legs
+    q.tour_mm=a.tour_mm
+    q.leg_mm=0
+    q.leg_total_mm=0
+    q.home_ms=a.home_ms
+    q.gap_ms=a.gap_ms
+    q.aisle_ms=a.aisle_ms
+    let p=q.position
+    if p.state==.Leaving || p.state==.Returning {
+        let back=p.state==.Returning
+        if p.errand!=0 {
+            if q.source!=.Diary || p.errand<1 || p.errand>2 ||
+                    f.errands.len()!=ERRAND_FILE || p.route!=0 {return false}
+            let row=32u64+64*(p.errand-1).to_u64()
+            if rim_word(f.errands,row)!=q.vehicle.key {return false}
+            let leg=errand_leg(f.errands,row,back)
+            return motor_history_leg(mut q,f.errands,leg,end)
+        }
+        if q.source!=.Neighborhood || p.route<=0 || p.route.to_u64()>home_pairs(f.raw) ||
+                f.raw.len()<home_point_base(f.raw) {return false}
+        let leg=home_leg(f.raw,(p.route-1).to_u64(),back)
+        return motor_history_leg(mut q,f.raw,leg,end)
+    }
+    if p.state==.Home {
+        if p.place!=q.vehicle.home || p.place<=0 {return false}
+        q.home_ms+=end-begin
+    } else if p.state==.ErrandParked {
+        q.aisle_ms+=end-begin
+    } else if p.state==.Outside || p.state==.Calendar {
+        q.gap_ms+=end-begin
+        if p.state==.Calendar {q.tour_mm=0}
+    } else {return false}
+    if end==begin {return true}
+    let plug=p.state==.Home && q.spec.home_watts>0
+    motor_park(mut q.ledger,q.spec,begin,end,plug)
+}
+
+// Advance only over this key's clock boundaries. No stepping frames,
+// ticking parked stock, iterating through registration numbers or
+// enumerating stations. Stop before any later booking on depletion.
+priv fn motor_history_advance(f:HomeFleet,prior:MotorHistory,rows:[CountyShift],ms:i64)->MotorHistory {
+    let q=prior
+    q.at_ms=ms
+    while true {
+        let end=std.num.min(ms,q.until_ms)
+        if !motor_history_project(mut q,f,end) {return MotorHistory{}}
+        if q.blocked || ms<q.until_ms {break}
+        let c=motor_history_clock(f,q,rows,end)
+        if !motor_history_window(mut q,c,end) {return MotorHistory{}}
+    }
+    q.balance=motor_balance(q.spec,q.initial,q.ledger)
+    q.valid=q.balance.valid && q.balance.fills==0 && q.balance.def_fills==0 &&
+        q.balance.charges==0 && q.balance.def_added==0 && q.initial.last_site==q.ledger.last_site &&
+        q.initial.last_brand==q.ledger.last_brand && (q.balance.added>0)==(q.balance.home_charges>0) &&
+        (q.blocked || q.ledger.at_ms==ms)
+    q
+}
+
+priv fn motor_history_replay(f:HomeFleet,s:MotorSpec,initial:MotorLedger,ms:i64,
+        rows:[CountyShift])->MotorHistory {
+    let epoch=initial.at_ms
+    if epoch<MOTOR_HISTORY_FIRST || ms<epoch || ms>MOTOR_HISTORY_LAST ||
+            s.key<=0 || s.key>2147483647 || !motor_valid(s,initial) ||
+            initial.trip>epoch || (initial.trip>0 && !initial.closed) {return MotorHistory{}}
+    let first=county_day_first(f)
+    if first<0 {return MotorHistory{}}
+    let v=county_by_key(f.reg,s.key.to_i32())
+    if v.key.to_i64()!=s.key || county_by_number(f.reg,v.number)!=v {return MotorHistory{}}
+    let source=motor_history_source(f,v,first)
+    if source==.Unknown || source==.External {return MotorHistory{vehicle:v,source:source}}
+    let q=MotorHistory{vehicle:v,spec:s,initial:initial,ledger:initial,
+        edition:motor_history_edition(f),source:source,service:rows.len()!=0}
+    if source==.Diary {q.driver=county_day_claim(f.reg,v,first)}
+    let c=motor_history_clock(f,q,rows,epoch)
+    if !motor_history_window(mut q,c,epoch) {return MotorHistory{}}
+    motor_history_advance(f,q,rows,ms)
+}
+
+// Explicit opening state for a scenario or a confirmed closed boundary.
+fn motor_history_from(f:HomeFleet,s:MotorSpec,initial:MotorLedger,ms:i64)->MotorHistory {
+    motor_history_replay(f,s,initial,ms,[])
+}
+
+// A service book is a caller-owned scenario input. Always replay against
+// that same book, never silently continue a projection without its shifts.
+fn motor_history_service(f:HomeFleet,s:MotorSpec,initial:MotorLedger,ms:i64,
+        book:CountyServiceBook)->MotorHistory {
+    if book.rows.len()!=0 && book.first!=county_day_first(f) {return MotorHistory{}}
+    motor_history_replay(f,s,initial,ms,book.rows)
+}
+
+fn motor_history(f:HomeFleet,key:i32,epoch_ms:i64,ms:i64,home:bool)->MotorHistory {
+    let v=county_by_key(f.reg,key)
+    if key<=0 || v.key!=key {return MotorHistory{}}
+    let s=motor_spec(v.key.to_i64(),v.category==.TruckVanBus,home && v.home>0)
+    motor_history_from(f,s,motor_start(s,epoch_ms),ms)
+}
+
+// Forward views reuse the last boundary. An earlier view always starts
+// from the identical opening state, even after a hard range limit.
+fn motor_history_seek(f:HomeFleet,prior:MotorHistory,ms:i64)->MotorHistory {
+    if !motor_history_bound(prior) || prior.service || ms<prior.initial.at_ms || ms>MOTOR_HISTORY_LAST ||
+            prior.edition!=motor_history_edition(f) || county_day_first(f)<0 ||
+            county_by_key(f.reg,prior.vehicle.key)!=prior.vehicle {return MotorHistory{}}
+    if ms<prior.at_ms {return motor_history_from(f,prior.spec,prior.initial,ms)}
+    if ms==prior.at_ms {return prior}
+    if prior.blocked {let q=prior;q.at_ms=ms;return q}
+    motor_history_advance(f,prior,[],ms)
+}
+
+// The caller must supply a connected route to a real safe waypoint and
+// eligible offers on that route. No inference from nearby road pixels.
+// Preview only. There is no public dispenser or payment in replay.
+fn motor_history_choice(q:MotorHistory,p:MotorPrefs,next_mm:i64,offers:[MotorOffer])->MotorPlan {
+    if !motor_history_bound(q) || q.blocked ||
+            (q.position.state!=.Home && q.position.state!=.Leaving &&
+            q.position.state!=.Returning && q.position.state!=.ErrandParked) {return MotorPlan{}}
+    motor_choose(q.spec,p,q.ledger,next_mm,q.at_ms,offers)
+}

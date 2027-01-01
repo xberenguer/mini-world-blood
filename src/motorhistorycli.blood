@@ -1,0 +1,118 @@
+namespace projector
+
+// Desktop inspection only. Reuse one load for all requested instants.
+// The scenario epoch remains fixed even if the query order reverses.
+priv fn motor_history_label(s:MotorSource)->str {
+    match s {
+        .Neighborhood=>"neighborhood", .Diary=>"county-diary", .Parked=>"home-stock",
+        .External=>"separate-owner", .Unknown=>"unresolved",
+    }
+}
+
+priv fn motor_history_fuel(k:MotorKind)->str {
+    match k {
+        .Regular=>"regular", .Premium=>"91+", .Diesel=>"diesel", .Electric=>"electric",
+    }
+}
+
+priv fn motor_history_print(q:MotorHistory) needs {std.sys.Stdio} {
+    let l=q.ledger
+    let p=q.position
+    let s=q.spec
+    let b=q.balance
+    let state=county_state_name(p.state)
+    let status=if q.blocked {"range-limit"} else {"ok"}
+    let range_mm=motor_range_mm(s,l)
+    std.sys.Stdio.eprintln("History key=${l.key} query_ms=${q.at_ms} reading_ms=${l.at_ms} status=${status} state=${state}")
+    std.sys.Stdio.eprintln("Motion pair=${p.route} errand=${p.errand} begin_ms=${p.begin} end_ms=${p.end} legs=${q.legs} trip=${l.trip} trip_mm=${l.trip_mm}")
+    std.sys.Stdio.eprintln("Distance leg_mm=${q.leg_mm} leg_total_mm=${q.leg_total_mm} tour_mm=${q.tour_mm} odometer_mm=${l.odometer_mm} measured_mm=${b.mm} remaining_mm=${range_mm}")
+    std.sys.Stdio.eprintln("Clock home_ms=${q.home_ms} unmapped_ms=${q.gap_ms} aisle_ms=${q.aisle_ms}")
+    std.sys.Stdio.eprintln("Energy ticks=${l.energy} used=${b.used} added=${b.added} def_ticks=${l.def_energy} def_used=${b.def_used} def_added=${b.def_added}")
+    std.sys.Stdio.eprintln("Counters fills=${l.fills} def_fills=${l.def_fills} charges=${l.charges} home_charges=${l.home_charges} last_site=${l.last_site}")
+}
+
+priv fn motor_history_usage()->u8 needs {std.sys.Stdio} {
+    std.sys.Stdio.eprintln("Use --motor-history KEY EPOCH_MS AT_MS [AT_MS ...] [--home-charge] [--service ...]")
+    std.sys.Stdio.eprintln("Use --motor-registration NUMBER for the same query by county inventory number")
+    1
+}
+
+// Independent position cross-check on the requested instants only.
+// A clipped reading is no longer obliged to follow the unmodified
+// calendar. A valid active reading must still identify the same route.
+priv fn motor_history_agrees(f:HomeFleet,q:MotorHistory,book:CountyServiceBook)->bool {
+    if !q.valid || q.ledger.key!=q.vehicle.key.to_i64() {return false}
+    if q.blocked {
+        return q.ledger.at_ms<=q.at_ms && motor_range_mm(q.spec,q.ledger)==0 &&
+            q.leg_mm<q.leg_total_mm && q.ledger.home_charges==q.base.ledger.home_charges
+    }
+    let t=CountyInstant{ms:q.at_ms,first:county_day_first(f),dates:county_dates(q.at_ms)}
+    let a=county_service_position(f,t,q.vehicle,book)
+    let p=a.position
+    if a.role!=q.role || p.state!=q.position.state || p.person!=q.position.person ||
+            p.place!=q.position.place || p.route!=q.position.route || p.errand!=q.position.errand ||
+            p.purpose!=q.position.purpose || p.begin!=q.position.begin {return false}
+    if p.end!=q.position.end && (q.source!=.Neighborhood ||
+            p.end!=t.dates.until_ms || p.end>q.position.end) {return false}
+    let active=p.state==.Leaving || p.state==.Returning
+    active==motor_history_route(f,q).valid
+}
+
+fn motor_history_cli(args:[str])->u8 needs {std.sys.Stdio,std.sys.Fs} {
+    if args.len()<4 || (args[0]!="--motor-history" && args[0]!="--motor-registration") {
+        return motor_history_usage()
+    }
+    let .Some(id)=view_integer(args[1],1,2147483647) else {return motor_history_usage()}
+    let .Some(epoch)=view_integer(args[2],MOTOR_HISTORY_FIRST,MOTOR_HISTORY_LAST) else {return motor_history_usage()}
+    let end=3u64
+    while end<args.len() && args[end]!="--home-charge" && args[end]!="--service" {
+        let .Some(ms)=view_integer(args[end],epoch,MOTOR_HISTORY_LAST) else {return motor_history_usage()}
+        if ms<epoch {return motor_history_usage()}
+        end+=1
+    }
+    if end==3 {return motor_history_usage()}
+    let home=end<args.len() && args[end]=="--home-charge"
+    let ix=if home {end+1} else {end}
+    if ix<args.len() && args[ix]!="--service" {return motor_history_usage()}
+    let f=home_read()
+    let first=county_day_first(f)
+    if first<0 {
+        std.sys.Stdio.eprintln("Motor history requires the admitted neighborhood pack and county register")
+        return 2
+    }
+    let v=if args[0]=="--motor-registration" {county_by_number(f.reg,id.to_i32())}
+        else {county_by_key(f.reg,id.to_i32())}
+    if v.key==0 {std.sys.Stdio.eprintln("Unknown simulated registration");return 3}
+    let source=motor_history_source(f,v,first)
+    if source==.External || source==.Unknown {
+        std.sys.Stdio.eprintln("No household mileage authority for key=${v.key} number=${v.number} road=${v.road}")
+        return 4
+    }
+    let book=CountyServiceBook{}
+    while ix<args.len() {
+        let stop=ix+1
+        while stop<args.len() && args[stop]!="--service" {stop+=1}
+        let offer=county_offer_arg(args[ix..stop])
+        if offer.car!=v.key || offer.role==.Off || !county_service_add(mut book,f,offer) {
+            std.sys.Stdio.eprintln("Rejected service window at argument ${ix}")
+            return 5
+        }
+        ix=stop
+    }
+    let s=motor_spec(v.key.to_i64(),v.category==.TruckVanBus,home)
+    let opening=motor_start(s,epoch)
+    let kind=motor_history_fuel(s.kind)
+    let owner=motor_history_label(source)
+    let units=if s.kind==.Electric {"Wh"} else {"mL"}
+    std.sys.Stdio.eprintln("Synthetic county vehicle key=${v.key} number=${v.number} person=${v.person} home=${v.home} owner=${owner} epoch_ms=${epoch}")
+    std.sys.Stdio.eprintln("Model kind=${kind} units=${units} ticks_per_unit=${MOTOR_UNIT} capacity=${s.capacity} per_km=${s.per_km} def_ml_km=${s.def_per_km} home_w=${s.home_watts}")
+    let q=MotorHistory{}
+    for i in 3u64..end {
+        let .Some(ms)=view_integer(args[i],epoch,MOTOR_HISTORY_LAST) else {return motor_history_usage()}
+        if i==3 || book.rows.len()!=0 {q=motor_history_service(f,s,opening,ms,book)}
+        else {q=motor_history_seek(f,q,ms)}
+        if !motor_history_agrees(f,q,book) {std.sys.Stdio.eprintln("Inconsistent vehicle history at ${ms}");return 6}
+        motor_history_print(q)
+    }
+    0
+}

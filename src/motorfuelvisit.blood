@@ -1,0 +1,208 @@
+namespace projector
+
+// Retain only during an actual stop. Reconstruct from the same arrival
+// on every observation so a pause, partial transfer and replay agree.
+@derive(Copy,Eq)
+struct MotorVisit {
+    valid:bool=false,home:bool=false
+    spec:MotorSpec=MotorSpec{},before:MotorLedger=MotorLedger{},offer:MotorOffer=MotorOffer{}
+    begin_ms:i64=0,setup_ms:i64=0,main_ms:i64=0,def_ms:i64=0,dwell_ms:i64=0
+    target:i64=0,def_target:i64=0,watts:i32=0,connector:i32=0
+}
+
+// Work at full power, double work above 80%, fivefold above 95%.
+// Evaluating the integral and its inverse avoids a time-step loop and
+// preserves the remaining part of the millisecond at both transitions.
+fn motor_work(cap:i64,energy:i64)->i64 {
+    energy+std.num.max(0i64,energy-cap*80/100)+3*std.num.max(0i64,energy-cap*95/100)
+}
+
+fn motor_battery(cap:i64,work:i64)->i64 {
+    let a=cap*80/100
+    let b=cap*95/100
+    let finish=a+2*(b-a)
+    if work<=a {return work}
+    if work<=finish {return a+(work-a)/2}
+    std.num.min(cap,b+(work-finish)/5)
+}
+
+@inline
+fn motor_duration(amount:i64,rate:i64)->i64 {
+    if amount<=0 || rate<=0 {0i64} else {1+(amount-1)/rate}
+}
+
+fn motor_visit(s:MotorSpec,l:MotorLedger,o:MotorOffer,begin_ms:i64,target:i64,
+        def_target:i64,home:bool)->MotorVisit {
+    if !motor_valid(s,l) || begin_ms<l.at_ms || begin_ms>MOTOR_MAX_MS ||
+            target<l.energy || target>s.capacity.to_i64()*MOTOR_UNIT ||
+            def_target<l.def_energy || def_target>s.def_capacity.to_i64()*MOTOR_UNIT ||
+            (target==l.energy && def_target==l.def_energy) {return MotorVisit{}}
+    if home {
+        if s.kind!=.Electric || s.home_watts<=0 || o.site!=0 || o.wait_ms!=0 ||
+                o.plugs!=(s.plugs&(MOTOR_J1772|MOTOR_NACS_AC)) || o.watts!=s.home_watts ||
+                target!=s.capacity.to_i64()*MOTOR_UNIT*s.home_target.to_i64()/1000 {return MotorVisit{}}
+    } else if !motor_access(o) {return MotorVisit{}}
+    let v=MotorVisit{spec:s,before:l,offer:o,begin_ms:begin_ms,home:home,target:target,def_target:def_target}
+    if !home {
+        // Modeled parking, connection and departure allowance. Service
+        // cannot add even a fraction of a unit before this and the wait.
+        v.setup_ms=22000+(motor_seed(s.key,8663)%34001).to_i64()
+        if s.kind==.Electric {v.setup_ms+=22000}
+        if def_target>l.def_energy {v.setup_ms+=18000}
+    }
+    if target>l.energy {
+        if !motor_product(s,o) || (o.supply>=0 && target-l.energy>o.supply.to_i64()*MOTOR_UNIT) {
+            return MotorVisit{}
+        }
+        if s.kind==.Electric {
+            if (home && l.home_charges==2147483647) || (!home && l.charges==2147483647) {return MotorVisit{}}
+            v.connector=motor_connector(s,o)
+            v.watts=motor_power(s,o)
+            let cap=s.capacity.to_i64()*MOTOR_UNIT
+            v.main_ms=motor_duration(motor_work(cap,target)-motor_work(cap,l.energy),10*v.watts.to_i64())
+        } else {
+            if l.fills==2147483647 {return MotorVisit{}}
+            v.main_ms=motor_duration(target-l.energy,36000*o.ml_s.to_i64())
+        }
+    }
+    if def_target>l.def_energy {
+        if !motor_fluid(s,o) || l.def_fills==2147483647 ||
+                (o.def_supply>=0 && def_target-l.def_energy>o.def_supply.to_i64()*MOTOR_UNIT) {
+            return MotorVisit{}
+        }
+        v.def_ms=motor_duration(def_target-l.def_energy,36000*o.def_ml_s.to_i64())
+    }
+    v.dwell_ms=o.wait_ms+v.setup_ms+v.main_ms+v.def_ms
+    if v.dwell_ms<=0 || v.dwell_ms>MOTOR_MAX_MS-begin_ms {return MotorVisit{}}
+    v.valid=true
+    v
+}
+
+fn motor_home(s:MotorSpec,l:MotorLedger,begin_ms:i64)->MotorVisit {
+    if !motor_valid(s,l) || s.kind!=.Electric || s.home_watts==0 {return MotorVisit{}}
+    let plug=s.plugs&(MOTOR_J1772|MOTOR_NACS_AC)
+    let charger=MotorOffer{plugs:plug,watts:s.home_watts}
+    let target=s.capacity.to_i64()*MOTOR_UNIT*s.home_target.to_i64()/1000
+    motor_visit(s,l,charger,begin_ms,target,0,true)
+}
+
+// Validate the actual stop against the proposal. The new row may update
+// the quote, wait or pump speed. A changed product, depleted inventory,
+// closed entrance or mismatch in the measured arrival requires replanning.
+fn motor_arrive(s:MotorSpec,l:MotorLedger,q:MotorPlan,o:MotorOffer,at_ms:i64)->MotorVisit {
+    if !q.valid || !q.wanted || q.site<=0 || q.slot<0 || s.key!=q.key || s.kind!=q.kind ||
+            o.site!=q.site || o.brand!=q.brand || !motor_access(o) || o.to_mm!=q.to_mm ||
+            o.extra_mm!=q.extra_mm || q.made_ms<0 || at_ms<q.made_ms || !motor_valid(s,l) ||
+            l.odometer_mm!=q.arrival_mm || l.energy!=q.arrival_energy || l.def_energy!=q.arrival_def ||
+            (q.to_mm>0 && l.at_ms<=q.made_ms) || q.after_mm<0 || q.after_mm>MOTOR_MAX_MM-l.odometer_mm ||
+            q.target<0 || q.def_target<0 || motor_left_mm(s,q.target,q.def_target)<q.after_mm {
+        return MotorVisit{}
+    }
+    if s.kind==.Electric && q.connector!=motor_connector(s,o) {return MotorVisit{}}
+    if (s.kind==.Regular || s.kind==.Premium) && o.aki!=q.aki {return MotorVisit{}}
+    motor_visit(s,l,o,at_ms,q.target,q.def_target,false)
+}
+
+fn motor_visit_valid(v:MotorVisit)->bool {
+    v.valid && v==motor_visit(v.spec,v.before,v.offer,v.begin_ms,v.target,v.def_target,v.home)
+}
+
+// Internal absolute projection. Clamp elapsed time before multiplying
+// by power. DEF uses its own meter after the main dispenser, never both
+// at once. Counters change once, on the first positive delivery.
+priv fn motor_at(v:MotorVisit,until_ms:i64)->MotorLedger {
+    let l=v.before
+    if until_ms<=v.begin_ms {return l}
+    l.at_ms=std.num.min(until_ms,v.begin_ms+v.dwell_ms)
+    l.closed=true
+    let elapsed=l.at_ms-v.begin_ms-v.offer.wait_ms-v.setup_ms
+    if elapsed<=0 {return l}
+    if v.main_ms>0 {
+        if elapsed>=v.main_ms {l.energy=v.target}
+        else if v.spec.kind==.Electric {
+            let cap=v.spec.capacity.to_i64()*MOTOR_UNIT
+            let work=motor_work(cap,l.energy)+elapsed*(10*v.watts.to_i64())
+            l.energy=std.num.min(v.target,motor_battery(cap,work))
+        } else {
+            l.energy+=elapsed*(36000*v.offer.ml_s.to_i64())
+        }
+        if l.energy>v.before.energy {
+            if v.home {l.home_charges+=1}
+            else if v.spec.kind==.Electric {l.charges+=1}
+            else {l.fills+=1}
+        }
+    }
+    if v.def_ms>0 && elapsed>v.main_ms {
+        let dt=elapsed-v.main_ms
+        if dt>=v.def_ms {l.def_energy=v.def_target}
+        else {l.def_energy+=dt*(36000*v.offer.def_ml_s.to_i64())}
+        if l.def_energy>v.before.def_energy {l.def_fills+=1}
+    }
+    if !v.home && (l.energy>v.before.energy || l.def_energy>v.before.def_energy) {
+        l.last_site=v.offer.site
+        l.last_brand=v.offer.brand
+    }
+    l
+}
+
+// Accept only arrival or the exact previous projection of THIS visit.
+// An interrupted stop cannot follow the car or overwrite another trip.
+fn motor_progress(mut l:MotorLedger,v:MotorVisit,until_ms:i64)->bool {
+    if until_ms<=l.at_ms || until_ms<=v.begin_ms || until_ms>MOTOR_MAX_MS ||
+            !motor_visit_valid(v) {return false}
+    if l!=v.before && (l.at_ms<=v.begin_ms || l.at_ms>=v.begin_ms+v.dwell_ms ||
+            l!=motor_at(v,l.at_ms)) {return false}
+    l=motor_at(v,until_ms)
+    true
+}
+
+// One complete confirmed home stay, including any time parked after
+// charging finishes. Reject overlap instead of applying the same hours
+// twice. For a still-active charging session keep one MotorVisit instead.
+fn motor_park(mut l:MotorLedger,s:MotorSpec,begin_ms:i64,until_ms:i64,plugged:bool)->bool {
+    if !motor_valid(s,l) || begin_ms<l.at_ms || until_ms<=begin_ms ||
+            until_ms>MOTOR_MAX_MS {return false}
+    if plugged {
+        if s.kind!=.Electric || s.home_watts==0 {return false}
+        let target=s.capacity.to_i64()*MOTOR_UNIT*s.home_target.to_i64()/1000
+        if target>l.energy {
+            let v=motor_home(s,l,begin_ms)
+            if !v.valid {return false}
+            l=motor_at(v,until_ms)
+        }
+    }
+    l.at_ms=until_ms
+    l.closed=true
+    true
+}
+
+// Metered quantities and quote quality are separate from admission.
+// A partial stop bills only its delivered quantities. The main price
+// locks when service begins and the DEF price when that meter starts.
+fn motor_payment(v:MotorVisit,until_ms:i64)->MotorPayment {
+    let bill=MotorPayment{}
+    if until_ms<=v.begin_ms || until_ms>MOTOR_MAX_MS || !motor_visit_valid(v) {return bill}
+    let l=motor_at(v,until_ms)
+    bill.main=l.energy-v.before.energy
+    bill.def_energy=l.def_energy-v.before.def_energy
+    if v.home || (bill.main==0 && bill.def_energy==0) {return bill}
+    let start=v.begin_ms+v.offer.wait_ms+v.setup_ms
+    if bill.main>0 {
+        bill.main_status=motor_freshness(v.offer.price,start)
+        if motor_priced(bill.main_status) {
+            bill.main_mills=motor_cost(bill.main,v.offer.price.mills,v.spec.kind==.Electric)
+        }
+    } else {bill.main_mills=0}
+    if bill.def_energy>0 {
+        bill.def_status=motor_freshness(v.offer.def_price,start+v.main_ms)
+        if motor_priced(bill.def_status) {
+            bill.def_mills=motor_cost(bill.def_energy,v.offer.def_price.mills,false)
+        }
+    } else {bill.def_mills=0}
+    bill.modeled=bill.main_status==.Modeled || bill.def_status==.Modeled
+    if bill.main_mills>=0 && bill.def_mills>=0 {
+        bill.known=true
+        bill.total_mills=bill.main_mills+bill.def_mills
+    }
+    bill
+}

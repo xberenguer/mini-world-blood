@@ -1,0 +1,108 @@
+namespace projector
+
+// The two epochs and dictionaries are bound by the pinned edition CRC.
+// Never use counts or cursor values from a file to size an allocation.
+priv fn motor_route_header(d:[u8])->bool {
+    if d.len()!=MOTOR_ROUTE_BYTES {return false}
+    let words=[0x31414652u32,128,20,MOTOR_ROUTE_ROWS.to_u32(),MOTOR_ROUTE_POINTS.to_u32(),32611,100,0]
+    for k in 0u64..words.len() {
+        if std.bytes.load_u32_le(d,k*4)!=words[k] {return false}
+    }
+    MOTOR_ROUTE_POOL+20*MOTOR_ROUTE_POINTS.to_u64()+4==d.len()
+}
+
+priv fn motor_route_products(d:[u8],p:u64)->MotorServices {
+    MotorServices{fuel_lo:std.bytes.load_u32_le(d,p),fuel_hi:std.bytes.load_u32_le(d,p+4),
+        sockets:std.bytes.load_u32_le(d,p+8),max_watts:std.bytes.load_u32_le(d,p+12)}
+}
+
+priv fn motor_route_products_ok(s:MotorServices)->bool {
+    (s.fuel_hi>>11)==0 && (s.sockets>>14)==0 && (s.sockets!=0 || s.max_watts==0)
+}
+
+// Signed reads of the small unsigned fields fail their lower bounds
+// if the high bit is set. All original OSM identifiers retain 64 bits.
+priv fn motor_route_row(d:[u8],i:i32,cursor:i32)->MotorApproach {
+    if i<0 || i>=MOTOR_ROUTE_ROWS || d.len()!=MOTOR_ROUTE_BYTES {return MotorApproach{}}
+    let p=32u64+128*i.to_u64()
+    let city=rim_word(d,p)
+    let stamp=motor_route_stamp(city)
+    let kind=rim_word(d,p+4)
+    let typ=rim_word(d,p+8)
+    let first=rim_word(d,p+72)
+    let count=rim_word(d,p+76)
+    let stop=rim_word(d,p+80)
+    let mode=rim_word(d,p+84)
+    let flags=std.bytes.load_u32_le(d,p+88)
+    let lateral=rim_word(d,p+124)
+    if stamp==0 || kind<1 || kind>2 || typ<1 || typ>3 || first!=cursor || first<0 ||
+            count<5 || count>130 || first>MOTOR_ROUTE_POINTS-count || stop<=1 || stop>=count-2 ||
+            mode<1 || mode>6 || lateral<0 || lateral>551 || (flags>>13)!=0 || (flags&0x805)==0 ||
+            (mode==3 && kind!=1) || (mode>=4 && kind!=2) {return MotorApproach{}}
+    let a=MotorApproach{index:i,city:city,kind:kind,osm_type:typ,version:std.bytes.load_u32_le(d,p+12),
+        station:std.bytes.load_u64_le(d,p+16),equipment:std.bytes.load_u64_le(d,p+24),
+        first:first,count:count,stop:stop,terminal:mode,flags:flags,lateral_cm:lateral-1,
+        site:motor_route_products(d,p+92),unit:motor_route_products(d,p+108)}
+    a.entry=MotorStreet{city:city,stamp:stamp,way:std.bytes.load_u64_le(d,p+32),
+        to_node:std.bytes.load_u64_le(d,p+48),version:std.bytes.load_u32_le(d,p+64),reverse:(flags&128)!=0}
+    a.exit=MotorStreet{city:city,stamp:stamp,way:std.bytes.load_u64_le(d,p+40),
+        from_node:std.bytes.load_u64_le(d,p+56),version:std.bytes.load_u32_le(d,p+68),reverse:(flags&256)!=0}
+    if a.version==0 || a.station==0 || a.entry.way==0 || a.exit.way==0 ||
+            a.entry.to_node==0 || a.exit.from_node==0 || a.entry.version==0 || a.exit.version==0 ||
+            (mode==1)!=(a.equipment!=0) || (mode==1)!=(lateral!=0) ||
+            !motor_route_products_ok(a.site) || !motor_route_products_ok(a.unit) ||
+            (a.equipment==0 && a.unit!=MotorServices{}) {return MotorApproach{}}
+    a
+}
+
+priv fn motor_route_append(mut r:MotorRoutes,d:[u8],i:i32)->bool {
+    let a=motor_route_row(d,i,r.vertices.len().to_i32())
+    if a.index<0 || r.rows.len()!=i.to_u64() {return false}
+    let last=MotorVertex{}
+    let length=0.0
+    for j in 0i32..a.count {
+        let p=MOTOR_ROUTE_POOL+20*(a.first+j).to_u64()
+        let v=MotorVertex{valid:true,e_cm:rim_word(d,p),n_cm:rim_word(d,p+4),
+            node:std.bytes.load_u64_le(d,p+8),controls:std.bytes.load_u32_le(d,p+16)}
+        if v.e_cm<10000000 || v.e_cm>90000000 || v.n_cm<300000000 || v.n_cm>450000000 ||
+                (v.node==0 && j!=a.stop) || v.controls>=16 ||
+                (j>0 && ((last.e_cm==v.e_cm && last.n_cm==v.n_cm) || last.node==v.node)) {return false}
+        if j==0 {a.entry.from_node=v.node}
+        if j==1 && v.node!=a.entry.to_node {return false}
+        if j==a.count-2 && v.node!=a.exit.from_node {return false}
+        if j==a.count-1 {a.exit.to_node=v.node}
+        // Exclude the two road graph stubs. Round the cumulative length,
+        // preserving the exact split even on a long succession of bends.
+        if j>=1 && j<=a.count-2 {
+            if j>1 {
+                let dx=(v.e_cm-last.e_cm).to_f64()
+                let dy=(v.n_cm-last.n_cm).to_f64()
+                length+=10.0*std.f64.sqrt(dx*dx+dy*dy)
+            }
+            v.along_mm=(length+0.5).to_i64()
+            if j==a.stop {a.to_stop_mm=v.along_mm}
+            if j==a.count-2 {a.after_mm=v.along_mm-a.to_stop_mm}
+        }
+        last=v
+        r.vertices.push(v)
+    }
+    if a.to_stop_mm<=0 || a.after_mm<=0 ||
+            (a.entry.from_node==a.exit.to_node && a.entry.to_node==a.exit.from_node) {return false}
+    r.rows.push(a)
+    true
+}
+
+fn motor_routes_decode(data:[u8])->MotorRoutes {
+    if !motor_route_header(data) {return MotorRoutes{}}
+    let end=MOTOR_ROUTE_BYTES-4
+    if std.bytes.load_u32_le(data,end)!=MOTOR_ROUTE_CRC ||
+            std.hash.crc32c(data[..end])!=MOTOR_ROUTE_CRC {return MotorRoutes{}}
+    let routes=MotorRoutes{rows:Vec.with_capacity<MotorApproach>(MOTOR_ROUTE_ROWS.to_u64()),
+        vertices:Vec.with_capacity<MotorVertex>(MOTOR_ROUTE_POINTS.to_u64())}
+    for i in 0i32..MOTOR_ROUTE_ROWS {
+        if !motor_route_append(mut routes,data,i) {return MotorRoutes{}}
+    }
+    if routes.vertices.len()!=MOTOR_ROUTE_POINTS.to_u64() {return MotorRoutes{}}
+    routes.edition=MOTOR_ROUTE_CRC
+    routes
+}

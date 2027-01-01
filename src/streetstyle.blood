@@ -7,14 +7,14 @@ namespace projector
 // The two freight classes are confined to the unsignalled freeway.
 @derive(Copy)
 struct StreetDriver {
-    half:i32=0,room:i32=0,line:i32=0,reaction:i32=0
+    half:i32=0,room:i32=0,line:i32=0,reaction:i32=0,service:i32=0
 }
 fn street_driver(trip:CarTrip)->StreetDriver {
     let factor=fleet_chassis(trip.id,trip.paint).length_factor
     let half=if factor==4 {2460i32} else if factor==5 {2200} else if factor==6 {2000} else {1550}
     let preference=auto_seed(8843,trip.id)
     StreetDriver{half:half,room:720+preference%2301,line:50+preference/1500,
-        reaction:auto_seed(8849,trip.id)%301}
+        reaction:auto_seed(8849,trip.id)%301,service:service_street(trip.id)}
 }
 
 // All longitudinal distances below are in ms of free travel. Round
@@ -26,7 +26,7 @@ fn street_driver(trip:CarTrip)->StreetDriver {
 @derive(Copy)
 struct StreetBlock {
     pace:i32=0,gap:i32=0,spacing:i32=0,limit:i32=0,span:i32=0
-    timed:bool=false,flamingo:bool=false,koval:bool=false
+    timed:bool=false,flamingo:bool=false,koval:bool=false,respond:bool=false
 }
 fn street_pitch_floor(pace:i32,strip:bool)->i32 {
     let floor=if strip {5350000i32} else {6100000}
@@ -39,19 +39,27 @@ fn street_pitch_floor(pace:i32,strip:bool)->i32 {
 fn street_block(travel:i32,pace:i32,flag:i32,limit:i32)->StreetBlock {
     let span=if travel==0 {limit*queue_pitch(flag)/pace}
         else {(travel*pace-strip_reserve(travel,pace,flag))/pace-280}
+    let timed=booked_site(flag)
     StreetBlock{pace:pace,gap:street_pitch_floor(pace,corridor(flag)),spacing:release_gap(flag),
-        limit:limit,span:span,timed:booked_site(flag),flamingo:flamingo_signal(flag),koval:flag==9}
+        limit:limit,span:span,timed:timed,flamingo:flamingo_signal(flag),koval:flag==9,
+        respond:flag>0 && flag!=6 && flag!=9 && !timed}
 }
 
 // One local predecessor per approach, in reservation order. Skipped
 // trips and cars that turned upstream never consume a place here.
 @derive(Copy)
 struct StreetLine {
-    last:i32= -2000000,rank:i32=0,back:i32=0,half:i32=0,launch:i32=0
+    last:i32= -2000000,rank:i32=0,back:i32=0,half:i32=0,launch:i32=0,service:bool=false
 }
 fn street_mark(mut q:StreetLine,b:StreetBlock,d:StreetDriver,arrival:i32,stop:SignalStop,turn:bool)->QueueMark {
     let back=0i32
     let launch=std.num.min(600,stop.hold/2)
+    // Preserve calibrated startup waves, the paired ramp and Koval.
+    // Only a full through stop in this discharge group can respond.
+    let next=stop.rank==q.rank+1 && stop.crossing-q.last==b.spacing
+    let held=b.respond && !turn && stop.hold>=3440 && (stop.rank==0 || next)
+    let reaction=if held {service_reaction(d.service,next && q.service,d.reaction)} else {d.reaction}
+    q.service=held && d.service!=0
     // Keep a minimum pitch for *every* remaining reservation even if
     // the first few drivers all want extra room. Never refit earlier
     // positions when another booking arrives behind them.
@@ -62,7 +70,7 @@ fn street_mark(mut q:StreetLine,b:StreetBlock,d:StreetDriver,arrival:i32,stop:Si
         // already booked for acceleration on a personal response.
         if stop.hold>=3440 && !b.timed && !turn {
             back=std.num.min(ceiling,d.line*1000/b.pace)
-            launch=600-back-d.reaction*2/3
+            launch=600-back-reaction*2/3
         }
     } else {
         // The side streets keep their additional 0.75 sample floor.
@@ -96,7 +104,7 @@ fn street_mark(mut q:StreetLine,b:StreetBlock,d:StreetDriver,arrival:i32,stop:Si
         // A brief rolling adjustment need not force a standing car
         // behind it into an equally short acceleration ramp.
         let launch_limit=std.num.max(220,q.launch)+spacing-(back-q.back)-125
-        launch=std.num.min(launch,std.num.min(600-d.reaction,launch_limit))
+        launch=std.num.min(launch,std.num.min(600-reaction,launch_limit))
     }
     q.last=stop.crossing
     q.rank=stop.rank
@@ -158,9 +166,9 @@ fn street_cruise(at:i32,limit:i32,age:i32,id:i32,run:StreetRun,free:StreetFree)-
     // Coprime multiplier gives distinct parameter pairs throughout
     // the current roster. Neither dispatch index nor home flag enters.
     let style=((id.to_i64()*381967+39133)%1000000).to_i32()
-    let peak=0.32+0.00036*(style%1000).to_f64()
+    let (peak,rate)=service_cruise(id,0.32+0.00036*(style%1000).to_f64(),
+        0.008+0.000011*(style/1000).to_f64())
     let phase=if u<=peak {u/peak} else {(1.0-u)/(1.0-peak)}
-    let rate=0.008+0.000011*(style/1000).to_f64()
     // Temper successive rises on long open roads without new randomness.
     let weight=if part==0 {1.0f64} else {0.82+0.001*((style+part*73)%181).to_f64()}
     let height=std.f64.min(31000.0,span.to_f64()/count.to_f64())*rate*weight

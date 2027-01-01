@@ -1,0 +1,143 @@
+namespace projector
+
+// OSM jet bridge and terminal clearance in the exact 57-berth gate_layout
+// order. Test the full approach of each unit, including the longest and
+// shortest fitted jet. A tight nose loses its tractor. D19 has no room
+// for the right-front train. The last four entries are D41/40/42/14.
+priv fn turn_clearance(i:u64)->i32 {
+    if i>=61 {return 0}
+    [7i32,7,7,7,7,7,7,7,7,7,3,7,7,7,3,3,3,7,3,7,
+     7,7,3,7,7,7,3,3,7,7,7,3,3,7,3,7,7,3,7,7,
+     7,3,3,7,7,7,7,7,7,7,7,7,3,7,7,3,6,7,7,3,3][i]
+}
+
+// Project from the pavement point. Follow air_sun through night, weather
+// and dial blending. No fixed offset under a moving vehicle.
+priv fn turn_cast(mut out:[u32],mut marks:[u64],x:f64,y:f64,h:f64,sun:AircraftSun,a:i32) {
+    if sun.power<=0.0 || a<=0 {return}
+    let px=x+h*sun.x
+    let py=y+h*sun.y
+    let power=(a.to_f64()*0.33*sun.power).to_i32()
+    if power<=0 {return}
+    region_mark(mut marks,px.to_i32(),py.to_i32(),2)
+    air_ink(mut out,px,py,0x212230,power)
+}
+
+// Sub-cell roof highlights go through the same held-frame masks and
+// printable character fit as the other ground vehicles. The grade pass
+// carries the wheels and their body. No second vehicle or lamp.
+@derive(Copy,Eq)
+struct TurnTip {x:i32=0,y:i32=0,color:u32=0,amount:i32=0}
+
+@derive(Copy)
+struct TurnTips {used:u64=0,tip:[TurnTip;128]=[TurnTip{};128]}
+
+priv fn turn_tip(mut tips:TurnTips,x:f64,y:f64,c:u32,power:i32) {
+    if tips.used>=tips.tip.len() || power<=0 || x< -2.0 || x>=1282.0 || y< -2.0 || y>=834.0 {return}
+    tips.tip[tips.used]=TurnTip{x:std.f64.round(512.0*x+128.0).to_i32(),
+        y:std.f64.round(512.0*y+128.0).to_i32(),color:c,amount:power}
+    tips.used+=1
+}
+
+priv fn turn_dot(mut pix:[u32],mut keys:[u64],mut tiles:u64,q:TurnTip,fade:i32) {
+    let a=(q.amount*fade+128)/256
+    if a<=0 {return}
+    let x=q.x.to_f64()/256.0
+    let y=q.y.to_f64()/256.0
+    if x<= -1.0 || x>=2560.0 || y<= -1.0 || y>=1664.0 {return}
+    plume_dot(mut pix,x,y,q.color,a)
+    let u=std.f64.floor(x).to_i32()
+    let v=std.f64.floor(y).to_i32()
+    for j in std.num.max(0,v)/7..=std.num.min(1663,v+1)/7 {
+        for i in std.num.max(0,u)/5..=std.num.min(2559,u+1)/5 {
+            mark_foreground(mut keys,i,j)
+            tiles=tiles|(1u64<<(j/34*8+i/64).to_u64())
+        }
+    }
+}
+
+priv fn turn_details(mut pix:[u32],mut keys:[u64],mut tiles:u64,
+        old:[TurnTip],now:[TurnTip],weight:u32) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 {return}
+    if weight>0 {
+        for a in old {
+            let same=false
+            for b in now {if a==b {same=true;break}}
+            if !same {turn_dot(mut pix,mut keys,mut tiles,a,weight.to_i32())}
+        }
+    }
+    for b in now {
+        let power=256-weight.to_i32()
+        if weight>0 {for a in old {if a==b {power=256;break}}}
+        turn_dot(mut pix,mut keys,mut tiles,b,power)
+    }
+}
+
+priv fn turn_gate_project(at:MapPin,g:GateStand,q:MapPin)->MapPin {
+    let en=turn_axis(q,g.east,g.north)
+    let delta=gate_pixels(en.x,en.y)
+    MapPin{x:at.x+delta.x,y:at.y+delta.y}
+}
+
+priv fn turn_apron(mut out:[u32],mut marks:[u64],mut tips:TurnTips,g:GateStand,
+        at:MapPin,work:TurnWork,day:i32,sun:AircraftSun) {
+    if work.n==0 {return}
+    let light=std.num.clamp(day,0,256).to_u32()
+    let lo=[MapPin{};5]
+    let hi=[MapPin{};5]
+    for i in 0u64..work.n {
+        let q=work.units[i]
+        let a=turn_gate_project(at,g,q.a)
+        let b=turn_gate_project(at,g,q.b)
+        turn_cast(mut out,mut marks,a.x,a.y,q.lo,sun,q.power*2/3)
+        turn_cast(mut out,mut marks,b.x,b.y,q.hi,sun,q.power*2/3)
+        lo[i]=MapPin{x:a.x,y:a.y-0.275*q.lo}
+        hi[i]=MapPin{x:b.x,y:b.y-0.275*q.hi}
+    }
+    for i in 0u64..work.n {
+        let q=work.units[i]
+        let a=lo[i]
+        let b=hi[i]
+        let x=0.5*(a.x+b.x)
+        let y=0.5*(a.y+b.y)
+        let hue=turn_colour(q,light)
+        let power=q.power*(160+day*3/8)/256
+        region_mark(mut marks,x.to_i32(),y.to_i32(),4)
+        air_ink(mut out,x,y+0.275*q.lo,0x343747,power*4/5)
+        air_ink(mut out,a.x,a.y,hue,power*3/4)
+        air_ink(mut out,b.x,b.y,hue,power*3/4)
+        if q.kind==.Belt {
+            air_ink(mut out,x,y,twilight(0x525557,0x333644,light),power)
+            turn_tip(mut tips,a.x,a.y,hue,power*4/5)
+        } else {
+            let cab=if q.kind==.Trailer {hue} else {twilight(0xe3dfcb,0x74747b,light)}
+            turn_tip(mut tips,b.x,b.y,cab,power)
+            if q.kind==.Tractor || q.kind==.Tug {
+                turn_tip(mut tips,a.x,a.y,twilight(0xb99157,0xc68544,light),q.power/2)
+            }
+        }
+    }
+}
+
+// Reuse camera_turns' actual selected pose. No second schedule, no
+// serving a reported fix and no simulated release after taxi starts.
+priv fn turn_reserved(mut out:[u32],mut marks:[u64],mut tips:TurnTips,
+        jet:RampJet,ms:i64,pan:Pan,day:i32,sun:AircraftSun) {
+    if !jet.p.ground || jet.p.opacity<=0 || jet.flash<0 || jet.flash>951 ||
+            jet.flash%317!=0 || !apron_extent(jet.x,jet.y) {return}
+    let slot=(jet.flash/317).to_i32()
+    let origin=1798315200000i64+slot.to_i64()*600000
+    let tick=((ms-origin)%KLAS_TURN_MS+KLAS_TURN_MS)%KLAS_TURN_MS
+    let depart=if slot==3 {1766000i64} else {1660000i64}
+    if tick>=depart+87000 || (jet.style!=.Stand && (tick<depart || jet.style!=.Model)) {return}
+    let start=ms-tick
+    let dock=klas_dock(slot)+klas_delay(arrival_runway(slot,start,pan.valley))
+    let stop=(1000.0*dock).to_i64()
+    let push=depart-stop
+    let v=GateVisit{power:jet.p.opacity,age:tick-stop,span:push+87000,model:jet.p.model,
+        code:auto_seed(start/1000,33081+slot)}
+    let r=jet.p.track*std.f64.PI/180.0
+    let g=GateStand{east:std.f64.sin(r),north:std.f64.cos(r)}
+    let work=turn_work(v,push,turn_clearance(57+slot.to_u64()))
+    turn_apron(mut out,mut marks,mut tips,g,MapPin{x:jet.x,y:jet.y},work,day,sun)
+}

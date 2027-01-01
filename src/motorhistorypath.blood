@@ -1,0 +1,163 @@
+namespace projector
+
+// Q64 coordinates and elapsed time are the same signed path and clock
+// consumed by home_point. Round the integrated prefix once. In particular,
+// a brake dwell has no length and a corner is never replaced by a chord.
+@derive(Copy,Eq)
+struct MotorPath {
+    valid:bool=false
+    start_mm:i64=0,end_mm:i64=0,total_mm:i64=0
+    duration:i64=0
+}
+
+@derive(Copy,Eq)
+struct MotorExtent {
+    leg:HomeLeg=HomeLeg{},mm:i64=0,duration:i64=0
+}
+
+// A caller can match the remaining signed path to a separate entrance
+// index. The path end need not be a safe stopping point.
+@derive(Copy)
+struct MotorRoute {
+    valid:bool=false,key:i32=0,trip:i64=0,back:bool=false
+    pair:i32=0,errand:i32=0,leg:HomeLeg=HomeLeg{}
+    pin:MapPin=MapPin{},at_mm:i64=0,left_mm:i64=0
+}
+
+fn motor_history_route(f:HomeFleet,q:MotorHistory)->MotorRoute {
+    let p=q.position
+    if !motor_history_bound(q) || q.blocked || q.edition!=motor_history_edition(f) ||
+            q.at_ms<p.begin || q.at_ms>=p.end ||
+            (p.state!=.Leaving && p.state!=.Returning) {return MotorRoute{}}
+    let back=p.state==.Returning
+    let extent=if back {q.inbound} else {q.outbound}
+    let leg=extent.leg
+    if extent.duration!=p.end-p.begin || extent.mm<=0 || q.leg_total_mm!=extent.mm ||
+            q.leg_mm<0 || q.leg_mm>extent.mm || leg.first>=leg.last ||
+            (leg.last-leg.first)%12!=0 {return MotorRoute{}}
+    let age=q.at_ms-p.begin
+    let pose=HomePose{}
+    if q.source==.Neighborhood && p.route>0 && p.errand==0 {
+        if f.raw.len()<24 || leg.last>f.raw.len()-12 || p.route.to_u64()>home_pairs(f.raw) ||
+                f.raw.len()<home_point_base(f.raw) ||
+                home_leg(f.raw,(p.route-1).to_u64(),back)!=leg {return MotorRoute{}}
+        pose=home_point(f.raw,leg,age)
+    } else if q.source==.Diary && p.errand>0 && p.route==0 {
+        if f.errands.len()!=ERRAND_FILE || leg.last>ERRAND_FILE-12 || p.errand>2 {return MotorRoute{}}
+        let row=32u64+64*(p.errand-1).to_u64()
+        if rim_word(f.errands,row)!=q.vehicle.key || errand_leg(f.errands,row,back)!=leg {
+            return MotorRoute{}
+        }
+        pose=home_point(f.errands,leg,age)
+    } else {return MotorRoute{}}
+    MotorRoute{valid:true,key:q.vehicle.key,trip:p.begin,back:back,pair:p.route,errand:p.errand,
+        leg:leg,pin:MapPin{x:pose.p.x,y:pose.p.y},at_mm:q.leg_mm,left_mm:extent.mm-q.leg_mm}
+}
+
+priv fn motor_path_part(metres:f64,start:i64,end:i64,ms:i64)->f64 {
+    if ms<=start {return 0.0}
+    if ms>=end {return metres}
+    metres*((ms-start).to_f64()/(end-start).to_f64())
+}
+
+fn motor_path(data:[u8],leg:HomeLeg,from_ms:i64,until_ms:i64)->MotorPath {
+    if from_ms<0 || until_ms<from_ms || data.len()<24 || leg.first>=leg.last ||
+            leg.last>data.len()-12 || (leg.last-leg.first)%12!=0 ||
+            home_mark_time(data,leg.first)!=0 {return MotorPath{}}
+    let at=leg.first
+    let start=0i64
+    let first=0.0
+    let last=0.0
+    let total=0.0
+    while at<leg.last {
+        let next=at+12
+        let end=home_mark_time(data,next)
+        if end<=start || end>HOME_MAX_MS {return MotorPath{}}
+        let x=(rim_word(data,next).to_f64()-rim_word(data,at).to_f64())/64.0
+        let y=(rim_word(data,next+4).to_f64()-rim_word(data,at+4).to_f64())/64.0
+        let length=std.f64.sqrt(valley_road_dot(x,y,x,y))
+        first+=motor_path_part(length,start,end,from_ms)
+        last+=motor_path_part(length,start,end,until_ms)
+        total+=length
+        if total>10000000000.0 {return MotorPath{}}
+        start=end
+        at=next
+    }
+    MotorPath{valid:true,start_mm:(1000.0*first+0.5).to_i64(),
+        end_mm:(1000.0*last+0.5).to_i64(),total_mm:(1000.0*total+0.5).to_i64(),duration:start}
+}
+
+// Fast adapter for one already admitted HomeTrip. The total is a reading,
+// never an increment to add again at the next frame. A bad path returns -1.
+fn motor_trip_mm(data:[u8],trip:HomeTrip,ms:i64)->i64 {
+    if trip.car<=0 || trip.begin<=0 || ms<0 || ms>MOTOR_MAX_MS {return -1}
+    let leg=HomeLeg{first:trip.first,last:trip.last}
+    let p=motor_path(data,leg,0,std.num.max(0i64,ms-trip.begin))
+    if p.valid {p.end_mm} else { -1}
+}
+
+// The one exceptional, final clipped leg can finish between two clock
+// samples. Keep the affordable millimetre and the first ms reaching it.
+// This search never runs for a completed or still affordable reading.
+priv fn motor_path_stop(data:[u8],leg:HomeLeg,a:i64,b:i64,limit:i64)->i64 {
+    let lo=a
+    let hi=b
+    while hi-lo>1 {
+        let mid=lo+(hi-lo)/2
+        let p=motor_path(data,leg,0,mid)
+        if !p.valid {return -1}
+        if p.end_mm<limit {lo=mid} else {hi=mid}
+    }
+    hi
+}
+
+priv fn motor_history_leg(mut q:MotorHistory,data:[u8],leg:HomeLeg,until_ms:i64)->bool {
+    let pos=q.position
+    let begin=pos.begin
+    let a=q.base.ledger.at_ms-begin
+    let b=until_ms-begin
+    // Most historical intervals are whole repeats of this car's two
+    // paths. Retain two totals, never a knot table or a per-day log.
+    let back=pos.state==.Returning
+    let known=if back {q.inbound} else {q.outbound}
+    let path=MotorPath{}
+    if known.duration>0 && known.leg==leg && a==0 && (b==0 || b==known.duration) {
+        path=MotorPath{valid:true,duration:known.duration,total_mm:known.mm,
+            end_mm:if b==0 {0i64} else {known.mm}}
+    } else {
+        path=motor_path(data,leg,a,b)
+    }
+    if !path.valid || begin<=q.base.ledger.trip || path.duration!=pos.end-begin ||
+            b>path.duration || path.end_mm<path.start_mm {return false}
+    let extent=MotorExtent{leg:leg,mm:path.total_mm,duration:path.duration}
+    if back {q.inbound=extent} else {q.outbound=extent}
+    let delta=path.end_mm-path.start_mm
+    let l=q.base.ledger
+    let room=motor_range_mm(q.spec,l)
+    let end=until_ms
+    q.leg_mm=path.start_mm
+    q.leg_total_mm=path.total_mm
+    if pos.state==.Leaving {q.tour_mm=0}
+    // Mark exhaustion at the first affordable limit, even when a brake
+    // hold repeats that same prefix. An exact arrival may still park.
+    if delta>room || (delta==room && path.end_mm<path.total_mm) {
+        q.blocked=true
+        if room==0 {return true}
+        let stop=motor_path_stop(data,leg,a,b,path.start_mm+room)
+        if stop<=a || stop>b {return false}
+        end=begin+stop
+    }
+    if delta>0 {
+        let moved=motor_drive(mut l,q.spec,begin,delta,end)
+        if moved!=std.num.min(room,delta) {return false}
+        q.leg_mm+=moved
+        q.tour_mm+=moved
+        q.legs+=1
+    } else if end>l.at_ms {
+        // Initial brake hold or a seek that starts inside a dwell.
+        l.at_ms=end
+    }
+    if end==pos.end {l.closed=true}
+    q.ledger=l
+    true
+}

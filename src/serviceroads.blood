@@ -1,6 +1,6 @@
 namespace projector
 
-// Small service vehicles between gate areas. The three traces use the
+// Small service vehicles between gate areas. The separate traces use the
 // same projected metres as the gate visits. Positions are OSM samples,
 // schedules and equipment are illustrative. See docs/AIRPORT.md.
 @derive(Copy,Eq)
@@ -9,7 +9,7 @@ struct ServiceRun {
 }
 
 fn service_length(path:i32)->i32 {
-    match path {0=>109144i32,1=>67363,2=>116300,_=>0}
+    match path {0=>109144i32,1=>67363,2=>116300,_=>turn_lane_length(path)}
 }
 
 // Millimetres along a road, then x and y in the unpanned source.
@@ -18,6 +18,7 @@ fn service_pin(path:i32,mm:i32)->MapPin {
     let length=service_length(path)
     if length==0 {return MapPin{}}
     let s=std.num.clamp(mm,0,length).to_f64()
+    if path>=4 {return turn_lane_pin(path,s)}
     if path==0 {
         let u=s/109144.0
         return MapPin{x:2573.250+29.174*u,y:675.529+21.353*u}
@@ -41,8 +42,10 @@ fn service_run(path:i32,phase:i64)->ServiceRun {
     if length==0 || phase<0 {return ServiceRun{}}
     // One vehicle per stretch. Even the longest train clears before
     // the next slot. Evaluate demand once at its own departure time.
-    let spacing=match path {0=>63000i64,1=>53000, _=>71000}
-    let offset=path.to_i64()*17900
+    let van=service_van(path)
+    let spacing=match path {0=>63000i64,1=>53000,2=>71000,
+        _=>92000+(path.to_i64()*7757)%48000}
+    let offset=if path<3 {path.to_i64()*17900} else {(path.to_i64()*24713)%spacing}
     let slot=(phase+offset)/spacing
     let code=auto_seed(slot,84731+path)
     let start=slot*spacing-offset+2000+(code%14000).to_i64()
@@ -50,8 +53,8 @@ fn service_run(path:i32,phase:i64)->ServiceRun {
     if elapsed<0 {return ServiceRun{}}
     let demand=klas_activity(vegas_date(start))
     if auto_seed(slot,5114+path)%1000>=72+3*demand {return ServiceRun{}}
-    let carts=if path==2 {0i32} else {1+code/19%3}
-    let pace=if path==2 {4200+code/353%2170} else {3100+code/353%1450}
+    let carts=if van {0i32} else {1+code/19%3}
+    let pace=if van {4200+code/353%2170} else {3100+code/353%1450}
     let distance=elapsed*pace/1000
     let tail=carts*3780
     let edge=std.num.min(distance-tail-1500,length-distance-1500)
@@ -64,13 +67,18 @@ fn service_run(path:i32,phase:i64)->ServiceRun {
 priv fn service_paint(path:i32,code:i32,j:i32)->u32 {
     let cloth=[0x959db1u32,0xc2b19c,0x739cab,0xaba7a4,0x87859a]
     if j>0 {return cloth[((code/73+j)%5).to_u64()]}
-    if path==2 {return if code%3==0 {0xcad6e4u32} else {0xf1eee1}}
+    if service_van(path) {return if code%3==0 {0xcad6e4u32} else {0xf1eee1}}
     if code%3==0 {0xedd295u32} else {0xf4b04d}
 }
 
 fn service_road(mut view:[u32],pan:Pan,path:i32,v:ServiceRun,
         light:i32,nearby:[MapPin],mut marks:[u64])->i32 {
-    if v.power<=0 || view.len()!=1280*832 || v.carts<0 || v.carts>3 {return 0}
+    sunlit_service_road(mut view,pan,path,v,light,nearby,mut marks,AircraftSun{})
+}
+
+priv fn sunlit_service_road(mut view:[u32],pan:Pan,path:i32,v:ServiceRun,
+        light:i32,nearby:[MapPin],mut marks:[u64],sun:AircraftSun)->i32 {
+    if v.power<=0 || view.len()!=1280*832 || v.carts<0 || v.carts>3 || service_length(path)==0 {return 0}
     let left=pan.x.to_f64()*0.5
     let top=pan.y.to_f64()*0.5
     let nose=service_pin(path,v.step)
@@ -87,6 +95,12 @@ fn service_road(mut view:[u32],pan:Pan,path:i32,v:ServiceRun,
     let alpha=v.power*weight/256
     if alpha<=0 {return 0}
     let day=std.num.clamp(light,0,256)
+    if sun.power>0.0 {
+        for j in 0i32..=v.carts {
+            let p=pin[j.to_u64()]
+            turn_cast(mut view,mut marks,p.x-left,p.y-top,if j==0 {1.66f64} else {1.24},sun,alpha)
+        }
+    }
     for i in 0i32..=v.carts {
         let j=v.carts-i
         let p=pin[j.to_u64()]
@@ -104,20 +118,30 @@ fn service_road(mut view:[u32],pan:Pan,path:i32,v:ServiceRun,
             let lead=service_pin(path,v.step+dir*1100)
             air_ink(mut view,lead.x-left,lead.y-top-0.18,hue,hull)
             // One pin of warm work light. No alternating beacon.
-            moving_spot(mut view,x,y-0.23,2,if path==2 {0xffe0a2u32} else {0xffb155},
-                alpha*(123-day/3)/256)
+            moving_spot(mut view,x,y-0.23,2,if service_van(path) {0xffe0a2u32} else {0xffb155},
+                alpha*(83-day/4)/256)
         }
     }
     alpha
 }
 
 fn airport_service(mut view:[u32],pan:Pan,phase:i64,day:i32,nearby:[MapPin],mut marks:[u64],mut scene:ServiceScene) {
-    if !pan.extended || pan.x<2580 || pan.y< -730 || pan.y>1408 {return}
+    sunlit_services(mut view,pan,phase,day,nearby,mut marks,mut scene,AircraftSun{},true)
+}
+
+priv fn sunlit_services(mut view:[u32],pan:Pan,phase:i64,day:i32,nearby:[MapPin],
+        mut marks:[u64],mut scene:ServiceScene,sun:AircraftSun,fitted:bool) {
     scene.x=pan.x
     scene.y=pan.y
-    for path in 0i32..3 {
+    scene.run=[ServiceRun{};19]
+    if !pan.extended || pan.x<1620 || pan.x>6020 || pan.y< -800 || pan.y>1770 {return}
+    let paths=if fitted {SERVICE_PATHS} else {3i32}
+    for path in 0i32..paths {
+        if !service_visible(path,pan) {continue}
         let r=service_run(path,phase)
-        if r.power>0 {r.power=service_road(mut view,pan,path,r,day,nearby,mut marks)}
+        if r.power>0 {
+            r.power=sunlit_service_road(mut view,pan,path,r,day,nearby,mut marks,sun)
+        }
         scene.run[path.to_u64()]=r
     }
 }
@@ -127,24 +151,25 @@ fn airport_service(mut view:[u32],pan:Pan,phase:i64,day:i32,nearby:[MapPin],mut 
 // light in the source image. The aircraft outlines are applied last.
 @derive(Copy)
 struct ServiceScene {
-    x:i32=0,y:i32=0,run:[ServiceRun;3]=[ServiceRun{};3]
+    tips:TurnTips=TurnTips{}
+    x:i32=0,y:i32=0,run:[ServiceRun;19]=[ServiceRun{};19]
 }
 fn service_details(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:i32,
         old:ServiceScene,now:ServiceScene,weight:u32) {
-    for path in 0i32..3 {
+    turn_details(mut pix,mut keys,mut tiles,old.tips.tip[..old.tips.used],now.tips.tip[..now.tips.used],weight)
+    for path in 0i32..SERVICE_PATHS {
         let i=path.to_u64()
         let same=old.run[i]==now.run[i] && old.x==now.x && old.y==now.y
         if weight>0 && old.run[i].power>0 && !same {
-            service_parts(mut pix,mut keys,mut tiles,day,path,old,weight.to_i32())
+            service_parts(mut pix,mut keys,mut tiles,day,path,old.x,old.y,old.run[i],weight.to_i32())
         }
         if now.run[i].power>0 && (same || weight<256) {
-            service_parts(mut pix,mut keys,mut tiles,day,path,now,if same {256i32} else {256-weight.to_i32()})
+            service_parts(mut pix,mut keys,mut tiles,day,path,now.x,now.y,now.run[i],if same {256i32} else {256-weight.to_i32()})
         }
     }
 }
 priv fn service_parts(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:i32,
-        path:i32,s:ServiceScene,weight:i32) {
-    let v=s.run[path.to_u64()]
+        path:i32,px:i32,py:i32,v:ServiceRun,weight:i32) {
     let a=(weight*v.power+128)/256
     if a<=0 || pix.len()!=2560*1664 || keys.len()<512*238 {return}
     let dir=if v.back { -1i32} else {1}
@@ -152,8 +177,8 @@ priv fn service_parts(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:i32,
     for j in 0i32..=v.carts {
         let station=v.step-3780*dir*j
         let centre=service_pin(path,station)
-        let x=centre.x*2.0+0.5-s.x.to_f64()
-        let y=centre.y*2.0+0.5-s.y.to_f64()
+        let x=centre.x*2.0+0.5-px.to_f64()
+        let y=centre.y*2.0+0.5-py.to_f64()
         if x<= -3.0 || x>=2563.0 || y<= -3.0 || y>=1667.0 {continue}
         let pin=service_pin(path,station+dir*1300)
         let u=2.0*(pin.x-centre.x)
@@ -164,9 +189,9 @@ priv fn service_parts(mut pix:[u32],mut keys:[u64],mut tiles:u64,day:i32,
         plume_dot(mut pix,x+u,y+w+0.28,0x292739,hull)
         plume_dot(mut pix,x,y-0.14,colour,hull)
         if j==0 {
-            plume_dot(mut pix,x+u,y+w-0.14,if path==2 {0xb2c3d4u32} else {0xeee4cd},hull)
-            plume_dot(mut pix,x-u*0.55,y-w*0.55-0.57,0xffbc4e,a*(214-day/3)/256)
-            plume_dot(mut pix,x+1.22*u,y+1.22*w,0xffefd5,a*(256-day)/320)
+            plume_dot(mut pix,x+u,y+w-0.14,if service_van(path) {0xb2c3d4u32} else {0xeee4cd},hull)
+            plume_dot(mut pix,x-u*0.55,y-w*0.55-0.57,0xffbc4e,a*(147-day/4)/256)
+            plume_dot(mut pix,x+1.22*u,y+1.22*w,0xffefd5,a*(256-day)/500)
         } else {
             plume_dot(mut pix,x+0.48*u,y+0.48*w-0.45,0xe0ded5,hull*3/4)
         }

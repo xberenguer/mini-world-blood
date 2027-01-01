@@ -1,0 +1,163 @@
+namespace projector
+
+// RFA1. Only the pinned approach edition is accepted. No service
+// transaction, inventory mutation, road booking or synthesized path.
+// © OpenStreetMap contributors, ODbL 1.0. See docs/MOTORROUTE.md.
+const MOTOR_ROUTE_BYTES:u64=12552
+const MOTOR_ROUTE_CRC:u32=0x6f1bc0b1
+const MOTOR_ROUTE_ROWS:i32=27
+const MOTOR_ROUTE_POINTS:i32=453
+const MOTOR_ROUTE_POOL:u64=32+128*27
+
+@derive(Copy,Eq)
+struct MotorServices {
+    fuel_lo:u32=0,fuel_hi:u32=0,sockets:u32=0,max_watts:u32=0
+}
+
+// The two source snapshots have different clocks. The order of nodes
+// below is the actual traversal, even when the OSM order is reversed.
+@derive(Copy,Eq)
+struct MotorStreet {
+    city:i32=0,stamp:u64=0,way:u64=0,version:u32=0
+    from_node:u64=0,to_node:u64=0,reverse:bool=false
+}
+
+@derive(Copy,Eq)
+struct MotorApproach {
+    index:i32= -1,city:i32=0,kind:i32=0,osm_type:i32=0
+    version:u32=0,station:u64=0,equipment:u64=0
+    entry:MotorStreet=MotorStreet{},exit:MotorStreet=MotorStreet{}
+    first:i32=0,count:i32=0,stop:i32=0,terminal:i32=0,flags:u32=0
+    site:MotorServices=MotorServices{},unit:MotorServices=MotorServices{}
+    lateral_cm:i32= -1,to_stop_mm:i64=0,after_mm:i64=0
+}
+
+@derive(Copy,Eq)
+struct MotorVertex {
+    valid:bool=false,e_cm:i32=0,n_cm:i32=0,node:u64=0,controls:u32=0
+    // Only the two outside ends of the context stubs have no chainage.
+    along_mm:i64= -1
+}
+
+struct MotorRoutes {
+    edition:u32=0
+    rows:Vec<MotorApproach>=Vec.with_capacity<MotorApproach>(0)
+    vertices:Vec<MotorVertex>=Vec.with_capacity<MotorVertex>(0)
+}
+
+fn motor_route_stamp(city:i32)->u64 {
+    if city==1 {1798320081u64} else if city==2 {1798492862u64} else {0}
+}
+
+fn motor_routes_ready(r:MotorRoutes)->bool {
+    r.edition==MOTOR_ROUTE_CRC && r.rows.len()==MOTOR_ROUTE_ROWS.to_u64() &&
+        r.vertices.len()==MOTOR_ROUTE_POINTS.to_u64()
+}
+
+fn motor_route_at(r:MotorRoutes,index:i32)->MotorApproach {
+    if !motor_routes_ready(r) || index<0 || index>=MOTOR_ROUTE_ROWS {return MotorApproach{}}
+    r.rows[index.to_u64()]
+}
+
+// Join an independently verified station record without equating a
+// numeric way ID with a node, relation or revised station.
+fn motor_route_paths(r:MotorRoutes,city:i32,osm_type:i32,station:u64,version:u32)->u32 {
+    if !motor_routes_ready(r) || motor_route_stamp(city)==0 || osm_type<1 ||
+            osm_type>3 || station==0 || version==0 {return 0}
+    let mask=0u32
+    for i in 0u64..r.rows.len() {
+        let a=r.rows[i]
+        if a.city==city && a.osm_type==osm_type && a.station==station && a.version==version {
+            mask=mask|(1u32<<i.to_u32())
+        }
+    }
+    mask
+}
+
+fn motor_route_vertex(r:MotorRoutes,index:i32,j:i32)->MotorVertex {
+    let a=motor_route_at(r,index)
+    if a.index<0 || j<0 || j>=a.count || a.first<0 ||
+            a.first.to_u64()+j.to_u64()>=r.vertices.len() {return MotorVertex{}}
+    r.vertices[a.first.to_u64()+j.to_u64()]
+}
+
+@derive(Copy)
+struct MotorRoutePoint {
+    valid:bool=false,segment:i32= -1,pin:MapPin=MapPin{}
+}
+
+// Absolute UTM metres at an already measured distance from vertex 1.
+// This is a distance lookup, with no inferred speed, service or jump.
+// Reject any attempt to continue along the context stubs.
+fn motor_route_point(r:MotorRoutes,index:i32,mm:i64)->MotorRoutePoint {
+    let a=motor_route_at(r,index)
+    if a.index<0 || mm<0 || mm>a.to_stop_mm+a.after_mm {return MotorRoutePoint{}}
+    let lo=1i32
+    let hi=a.count-2
+    while hi-lo>1 {
+        let mid=(hi+lo)/2
+        if motor_route_vertex(r,index,mid).along_mm<=mm {lo=mid} else {hi=mid}
+    }
+    let u=motor_route_vertex(r,index,lo)
+    let v=motor_route_vertex(r,index,hi)
+    if !u.valid || !v.valid || u.along_mm<0 || u.along_mm>mm ||
+            v.along_mm<mm || v.along_mm<=u.along_mm {return MotorRoutePoint{}}
+    let t=(mm-u.along_mm).to_f64()/(v.along_mm-u.along_mm).to_f64()
+    let x=(u.e_cm.to_f64()+t*(v.e_cm-u.e_cm).to_f64())/100.0
+    let y=(u.n_cm.to_f64()+t*(v.n_cm-u.n_cm).to_f64())/100.0
+    MotorRoutePoint{valid:true,segment:lo,pin:MapPin{x:x,y:y}}
+}
+
+// Literal source dictionaries. Socket bit numbers are NOT MotorSpec's
+// connector mask. A site tag does not certify any individual unit.
+fn motor_route_fuel(s:MotorServices,bit:i32)->bool {
+    if bit<0 || bit>=43 {return false}
+    if bit<32 {(s.fuel_lo&(1u32<<bit.to_u32()))!=0}
+    else {(s.fuel_hi&(1u32<<(bit-32).to_u32()))!=0}
+}
+
+fn motor_route_socket(s:MotorServices,bit:i32)->bool {
+    bit>=0 && bit<14 && (s.sockets&(1u32<<bit.to_u32()))!=0
+}
+
+// Both arguments must come independently from the actual directed road
+// graph. This only confirms identity. It supplies no upstream connection.
+fn motor_route_matches(r:MotorRoutes,index:i32,entry:MotorStreet,exit:MotorStreet)->bool {
+    let a=motor_route_at(r,index)
+    a.index>=0 && a.entry==entry && a.exit==exit
+}
+
+@derive(Copy,Eq)
+struct MotorRouteChecks {
+    // External confirmations for this path, vehicle and proposed time.
+    // A missing fee, authentication or hours tag never satisfies these.
+    access:bool=false,open:bool=false,payment:bool=false,authentication:bool=false
+    customer:bool=false,destination:bool=false,permissive:bool=false
+    class_street:bool=false,class_service:bool=false,exterior:bool=false
+    compatible:bool=false
+}
+
+// Additional access filter for a proposed approach. Passing it alone
+// cannot turn a canopy, shared node or aisle into a dispensing position.
+fn motor_route_screen(a:MotorApproach,c:MotorRouteChecks)->bool {
+    if a.index<0 || !c.access || !c.open || !c.payment || !c.authentication ||
+            !c.compatible || (a.terminal==6 && !c.exterior) {return false}
+    let flags=a.flags
+    (flags&0x805)!=0 && ((flags&0x401)==0 || c.customer) &&
+        ((flags&2)==0 || c.destination) && ((flags&4)==0 || c.permissive) &&
+        ((flags&8)==0 || c.class_service) && ((flags&4096)==0 || c.class_street)
+}
+
+// The current data has zero individually resolved units. Even a future
+// positive result identifies an adjacent lane, never a lateral turn.
+fn motor_route_unit(r:MotorRoutes,index:i32,entry:MotorStreet,exit:MotorStreet,c:MotorRouteChecks)->bool {
+    let a=motor_route_at(r,index)
+    a.terminal==1 && a.equipment!=0 && a.lateral_cm>=0 &&
+        motor_route_screen(a,c) && motor_route_matches(r,index,entry,exit)
+}
+
+fn motor_routes_read()->MotorRoutes needs {std.sys.Fs} {
+    let file=try {std.sys.Fs.read_regular_bounded_nofollow("routing.bin",MOTOR_ROUTE_BYTES)?}
+        catch {std.sys.IoError{..}=>return MotorRoutes{}}
+    motor_routes_decode(file.view_of())
+}
