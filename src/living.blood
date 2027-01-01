@@ -225,6 +225,8 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
     city.phase=city.now
     let sky=if online {remembered_sky(city.memory,wall)} else {Conditions{}}
     let first=vegas_select(archive.book,archive.scans.view_of(),city.pan,wall,city.now,city.dial,online,sky)
+    let exposure=WallpaperExposure{}
+    city.display_cover=wallpaper_exposure(mut exposure,first.sky,city.now-wall,city.dial.calendar,Back.now()/1000)
     city.level=conditions_light(vegas_date(city.now),first.sky)
     mirror_build(mut city.cache.optics,city.cache.south,day,night)
     let initial_grid=linux_weather_grid(archive.scans.view_of(),grid,wall,city.now,city.dial,online,false)
@@ -411,6 +413,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
         let live_time=current_clock(city.dial)
         let shifted=city.dial.notify && (previous!=city.dial.replay+city.dial.value || calendar!=city.dial.calendar || held)
         if shifted || city.dial.running {city.bus.last=0}
+        if shifted && !city.dial.running {la_stream_seek(mut atlas.land)}
         if city.dial.notify {
             let offset=city.dial.replay+city.dial.value
             let minutes=offset/60000
@@ -464,6 +467,21 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 pace.reported=true
             }
         }
+        // Resolve the camera before sampling the sky on a native/atlas handoff.
+        let box=PlanetWindow{}
+        if atlas.input.mode!=0 {
+            let arrived=planet_advance(mut atlas,camera_ms)
+            box=planet_window(atlas.input.pose.globe)
+            if arrived {
+                box=PlanetWindow{near:true,inside:true}
+                std.sys.Stdio.eprintln("Camera home to 0,0")
+            }
+            if atlas.input.from_native && atlas.input.pinch && planet_unchanged(atlas.input) {
+                box=PlanetWindow{x:atlas.back_x,y:atlas.back_y,n:atlas.field,near:true,inside:true}
+            }
+            if !arrived {planet_retain(mut box,atlas.back_x,atlas.back_y,atlas.field)}
+            if box.near {planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)}
+        }
         // Borrow one validated MWX1 record for this host tick. Source and
         // scan offsets stay together across the native / atlas branch.
         let weather_grid=linux_weather_grid(archive.scans.view_of(),grid,real,city.now,city.dial,online,regional)
@@ -482,20 +500,14 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             else if retained {grid.held_cloud[..]} else {weather_packet}
         // Only the named 24L demonstration uses clear air. Ordinary LAX
         // visits retain both current and historical observations.
-        let clouds=if departure.active {CloudChoice{}}
+        let observed=if departure.active {CloudChoice{}}
             else {cloud_at(mut replay_clouds,real,city.now,city.dial,cloud_grid,cloud_bytes)}
+        let clouds=wallpaper_clouds(mut replay_clouds,observed,cloud_grid,cloud_bytes,
+            real,city.now,city.dial,monotonic)
+        let shown=wallpaper_sky(selected,weather_grid,archive.book,live.recent,
+            city.pan,real,city.now,city.dial,effective)
+        city.display_cover=wallpaper_exposure(mut exposure,shown.sky,city.now-real,city.dial.calendar,monotonic)
         if atlas.input.mode!=0 {
-            let arrived=planet_advance(mut atlas,camera_ms)
-            let box=planet_window(atlas.input.pose.globe)
-            if arrived {
-                box=PlanetWindow{near:true,inside:true}
-                std.sys.Stdio.eprintln("Camera home to 0,0")
-            }
-            if atlas.input.from_native && atlas.input.pinch && planet_unchanged(atlas.input) {
-                box=PlanetWindow{x:atlas.back_x,y:atlas.back_y,n:atlas.field,near:true,inside:true}
-            }
-            if !arrived {planet_retain(mut box,atlas.back_x,atlas.back_y,atlas.field)}
-            if box.near {planet_position(mut city.pan,mut city.lens,box.x,box.y,box.n)}
             if box.inside {
                 resume= !atlas.was_map
                 atlas.was_map=true
@@ -507,15 +519,16 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             } else {
                 atlas.was_map=false
                 if box.near {
-                    window_selected_layers(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,false,valley_first_row(box))
+                    window_selected_layers(mut city,day,night,margin_day,margin_night,rtc,real,shown,live,false,valley_first_row(box))
                 }
-                let weather=selected.sky
+                let weather=wallpaper_appearance(shown.sky,city.display_cover)
                 let observe=online && !departure.active
                 atlas_observe(mut atlas,archive.book,survey.scans.view_of(),city.now,observe)
                 let eye=atlas.input.pose.globe
                 eye.ms=city.now
                 cloud_prepare(mut atlas.clouds,eye,clouds,replay_clouds,cloud_bytes)
-                atlas.scene.cloud_layer=atlas.clouds.ink.len()!=0
+                // A delayed, transparent mask must not disable the existing LA atmosphere.
+                atlas.scene.cloud_layer=atlas.clouds.ink.len()!=0 && (clouds.model!=0 || clouds.scan.mask&4!=0)
                 let produced=atlas_frame(mut atlas,survey,orders,edges,results,streets,threaded,parallel,city.now,city.phase,monotonic,box,city.lens.field,city.lens.overview.lamps,city.ridges.traffic,weather)
                 if produced {atlas.clouds.pending=false}
                 if atlas_submission(produced,atlas_front,atlas.scene.keys) is .Some(n) {
@@ -526,7 +539,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 if vfs_ready(produced,atlas_front,atlas.land.arrival,atlas.input.dirty,atlas.clouds.pending) &&
                         vfs_due(mut feeds,monotonic) {
                     let sample=vfs_atlas(atlas,survey,eye,box.near,city.phase,real,city.dial,
-                        observe,clouds,replay_clouds,cloud_bytes)
+                        observe,observed,replay_clouds,cloud_bytes)
                     vfs_offer(mut feeds,monotonic,sample)
                 }
                 // Attribute the frame under its original clock before
@@ -538,7 +551,7 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
                 continue
             }
         }
-        cloud_window(mut city,day,night,margin_day,margin_night,rtc,real,selected,live,
+        cloud_window(mut city,day,night,margin_day,margin_night,rtc,real,shown,live,
             clouds,replay_clouds,cloud_bytes)
         if !logged && live_time {
             let t=vegas_date(city.now)
@@ -559,8 +572,14 @@ fn run_city(window:u64,monitor:u64,picture:u64,day:[u32],night:[u32],online:bool
             atlas_front=false
         } else if city.damage!=0 && deliver_picture(mut gpu,mut buffers,picture,builder,city.pixels,city.keys)==0 {status=1;break}
         if vfs_due(mut feeds,monotonic) {
+            // The readout owns the measured sky, independent of display opacity.
+            let n=city.lens.width
+            let overview=n>128 && n<=REGION_FIT && margin_day.len()!=0 && city.pan.mountains &&
+                region_ready(city.lens.overview) && ridge_ready(city.ridges)
+            let eye=cloud_native_view(city.pan,n,margin_day.len()!=0,overview)
+            let sensor=CloudLayer{mode:observed,lat:eye.lat,lon:eye.lon,alt:eye.alt}
             let sample=vfs_vegas(city.now,real,city.dial,online,req.group!=0,live,selected,
-                archive.book,weather_grid.scan,city.cache.clouds,replay_clouds,cloud_bytes)
+                archive.book,weather_grid.scan,sensor,replay_clouds,cloud_bytes)
             vfs_offer(mut feeds,monotonic,sample)
         }
         if was_gl && gpu.b==0 {std.sys.Stdio.eprintln("Continuing with memory textures")}

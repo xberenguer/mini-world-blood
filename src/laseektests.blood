@@ -1,0 +1,82 @@
+namespace projector
+
+// Drive the real page queues without a worker, survey or wall clock.
+test "LA clock seeks reject late detail and margin even after returning to the same lighting interval" {
+    let orders=std.sync.Channel<LaOrder>.new(1)
+    let edges=std.sync.Channel<LaOrder>.new(1)
+    let results=std.sync.Channel<LaSheet>.new(4)
+    let streets=LaStreetPool{enabled:false,requests:std.sync.Channel<LaStreetRequest>.new(1),
+        replies:std.sync.Channel<LaStreetBook>.new(1)}
+    defer std.sync.Channel.release(move orders)
+    defer std.sync.Channel.release(move edges)
+    defer std.sync.Channel.release(move results)
+    defer std.sync.Channel.release(move streets.requests)
+    defer std.sync.Channel.release(move streets.replies)
+    let map=la_empty_survey()
+    defer la_release(move map)
+    let t=1798531200000i64
+    let v=LaView{zoom:0.02}
+    let size=1280u64*832
+    let mid=416u64*1280+640
+    let f=LaScene{pose:v,stamp:t,base:Vec.filled(size,0x332211u32),
+        surface:Vec.filled(size,0x332211u32),depth:Vec.filled(size,3u16),
+        pixels:Vec.filled(0,0u32),keys:Vec.filled(0,0u64)}
+    let s=LaStream{}
+    la_stream_seek(mut s)
+    assert !s.seeking && s.edition==0
+    la_schedule(mut s,orders,edges,true,v,t,1000,f,map)
+    let .Ok(original)=orders.try_recv() else {assert false;return}
+    let .Ok(edge)=edges.try_recv() else {assert false;return}
+    s.detail.job=original
+    s.margin.job=edge
+    let wall=1000i64
+    // F6, F1, F2, F6. Each previous response arrives after the next tap.
+    for offset in [-43200000i64, -43260000, -43200000,0] {
+        let ms=t+offset
+        let old=LaSheet{job:s.pending}
+        let wide=LaSheet{job:s.guard}
+        let prior=s.edition
+        la_stream_seek(mut s)
+        assert s.edition==prior+1 && s.pending.ms<0 && s.guard.ms<0
+        assert !la_complete(la_rect(s.detail.job,v)) && !la_complete(la_rect(s.margin.job,v))
+        assert results.try_send(move old) is .Ok(_)
+        assert results.try_send(move wide) is .Ok(_)
+        wall+=80
+        assert !la_stream(mut f,mut s,map,orders,edges,results,streets,true,v,ms,ms,wall,true,false)
+        assert s.arrival==wall && s.seeking && s.detail.job.ms<0 && s.margin.job.ms<0
+        assert f.stamp==t && f.surface[mid]==0x332211 && f.depth[mid]==3
+        let .Ok(next)=orders.try_recv() else {assert false;return}
+        let .Ok(outer)=edges.try_recv() else {assert false;return}
+        assert next.ms==ms && outer.ms==ms && next.edition==s.edition && outer.edition==s.edition
+        assert !la_stream(mut f,mut s,map,orders,edges,results,streets,true,v,ms,ms,wall+16,false,true)
+        assert s.arrival==wall && orders.try_recv() is .Err(_) && edges.try_recv() is .Err(_)
+    }
+    // A complete new margin can end the hold before detail arrives.
+    // An old detail reply has the exact same pose and UTC as the new one.
+    let margin=LaSheet{job:s.guard,rgb:Vec.filled(size,0x234567u32),z:Vec.filled(size,5u16)}
+    let late=LaSheet{job:original}
+    assert results.try_send(move margin) is .Ok(_)
+    assert results.try_send(move late) is .Ok(_)
+    assert la_stream(mut f,mut s,map,orders,edges,results,streets,true,v,t,t,wall+32,false,true)
+    assert !s.seeking && s.arrival<0 && s.detail.job.ms<0 && s.margin.job.ms==t
+    assert f.surface[mid]==0x234567 && f.depth[mid]==5
+    let detail=LaSheet{job:s.pending,rgb:Vec.filled(size,0x456789u32),z:Vec.filled(size,7u16)}
+    assert results.try_send(move detail) is .Ok(_)
+    assert la_stream(mut f,mut s,map,orders,edges,results,streets,true,v,t,t,wall+64,false,false)
+    assert f.surface[mid]==0x456789 && f.depth[mid]==7
+    // Continuous playback can still display this page during a routine refresh.
+    assert la_stream(mut f,mut s,map,orders,edges,results,streets,true,v,t+10000,t+10000,wall+10000,true,false)
+    assert f.surface[mid]==0x456789 && f.depth[mid]==7 && s.detail.job.ms==t
+    assert s.pending.ms==t+10000 && s.guard.ms==t+10000 && s.edition==4
+    // A missing worker cannot hold the view past the existing arrival
+    // budget. Movement also releases a pending seek on its first frame.
+    wall+=10100
+    la_stream_seek(mut s)
+    assert !la_stream(mut f,mut s,map,orders,edges,results,streets,false,v,t,t,wall,true,false)
+    assert la_stream(mut f,mut s,map,orders,edges,results,streets,false,v,t,t,wall+144,false,true)
+    assert !s.seeking && s.arrival<0 && f.depth[mid]==0
+    la_stream_seek(mut s)
+    let pan=LaView{east:100.0,zoom:v.zoom}
+    assert la_stream(mut f,mut s,map,orders,edges,results,streets,false,pan,t,t,wall+160,true,false)
+    assert !s.seeking && s.arrival<0 && f.pose.east==pan.east
+}

@@ -20,9 +20,22 @@ struct LaSheet {
 }
 struct LaStream {
     detail:LaSheet=LaSheet{},margin:LaSheet=LaSheet{}
-    edition:u64=0
+    edition:u64=0,seeking:bool=false
     pending:LaOrder=LaOrder{},last:i64= -1,guard:LaOrder=LaOrder{},queued:i64= -1
     prev:LaView=LaView{},tick:i64= -1,still:i64= -1,arrival:i64= -1
+}
+
+// Called once on an explicit clock change or scrub release. Ordinary
+// ten-second lighting refreshes keep their overlapping scenery pages.
+fn la_stream_seek(mut s:LaStream) {
+    if s.tick<0 {return}
+    // Retire both cached footprints and reject replies still in flight,
+    // even on a quick return to the original time with identical weather.
+    s.edition+=1
+    s.detail.job.ms= -1;s.margin.job.ms= -1
+    s.pending.ms= -1;s.guard.ms= -1
+    s.arrival= -1
+    s.seeking=true
 }
 
 fn la_worker(map:LaSheets,orders:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>) needs {std.sys.Fs} {
@@ -395,7 +408,7 @@ fn la_street_worker(pool:LaStreetPool,map:LaSheets) {
 fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<LaOrder>,
         edges:std.sync.Channel<LaOrder>,results:std.sync.Channel<LaSheet>,streets:LaStreetPool,
         parallel:bool,v:LaView,ms:i64,phase:i64,wall:i64,dirty:bool,selecting:bool)->bool {
-    let change=dirty || f.stamp<0
+    let change=dirty || f.stamp<0 || s.seeking
     for _ in 0i32..4 {
         let .Ok(page)=results.try_recv() else {break}
         if page.job.catalan || page.job.edition!=s.edition {continue}
@@ -406,18 +419,20 @@ fn la_stream(mut f:LaScene,mut s:LaStream,map:LaSurvey,orders:std.sync.Channel<L
     if change {
         let hi=la_rect(s.detail.job,v)
         let lo=la_rect(s.margin.job,v)
-        // A named jump may hold the previous complete surface briefly.
-        // Never stall input, the presentation loop or a continuous gesture.
-        if selecting && f.stamp<0 && !la_complete(hi) && !la_complete(lo) {
+        let moved=f.pose.east!=v.east || f.pose.north!=v.north || f.pose.zoom!=v.zoom
+        // Give a stationary seek the same bounded hold as a named jump.
+        // Leave the last complete frame on screen while either worker
+        // catches up. A moving camera can use the new clock's preview.
+        if ((selecting && f.stamp<0) || (s.seeking && !moved)) && !la_complete(hi) && !la_complete(lo) {
             if s.arrival<0 {s.arrival=wall}
             if wall-s.arrival<144 {return false}
         }
+        s.seeking=false
         s.arrival= -1
         f.air=la_view_air(f,map,v)
         f.light=la_camera_light(la_ground_time(ms),v,f.air.sky)
         // No extra scheduling for a stationary camera or a sparse view.
         // The last query size only chooses where to do identical work.
-        let moved=f.pose.east!=v.east || f.pose.north!=v.north || f.pose.zoom!=v.zoom
         let overlap=streets.enabled && moved && !selecting && f.stamp>=0 &&
             ms>=f.stamp && ms-f.stamp<=1500 && v.zoom>0.12 && f.street.grid.hits.len()>=1200
         if overlap {

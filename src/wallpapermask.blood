@@ -1,0 +1,163 @@
+namespace projector
+
+// A downloaded GOES classification has no cloud-top height. Keep its
+// optical contribution separate from the time-matched replay and the
+// actual observation. Project it in ground metres, even during a fade.
+// The two bounded grids hold only optical coefficients, never a borrowed
+// weather packet, timestamped observation, or copy of the screen.
+struct WallpaperMask {
+    at:i64= -1,offset:i64=0,calendar:bool=false,cloud:i64=0,posted:i64=0
+    age:i64=0,paint:i64=0,k:u32=0,revision:i64=0
+    prior:Vec<u32>=Vec.filled(0,0u32),next:Vec<u32>=Vec.filled(0,0u32)
+}
+
+const MASK_CELLS:u64=384*320
+const MASK_FADE:i64=90000
+
+@inline
+priv fn mask_mix(a:u32,b:u32,k:u32)->u32 {
+    if a==b || k==0 {return a}
+    if k==4096 {return b}
+    let m=4096-k
+    let confidence=(((a>>16)*m+(b>>16)*k+2048)>>12)<<16
+    let depth=((a&65535)*m+(b&65535)*k+2048)>>12
+    confidence|depth
+}
+
+fn wallpaper_cloud_mask(mut f:WallpaperMask,ms:i64,offset:i64,calendar:bool,
+        g:LinuxWeatherGrid,c:CloudChoice,packet:[u8]) {
+    if f.at<0 || offset!=f.offset || calendar!=f.calendar {
+        // A seek discards all optical history before sampling the new clock.
+        f=WallpaperMask{at:ms,offset:offset,calendar:calendar,revision:f.revision+1}
+    }
+    let available=g.downloaded && !c.paired && c.scan.mask&4!=0 && c.scan==g.scan &&
+        c.check==g.check && packet.len()==REGION_SCAN_BYTES && c.scan.start==128
+    let cloud=if available {c.scan.cloud_at} else {0i64}
+    let posted=if available {c.posted} else {0i64}
+    let dt=std.num.clamp(ms-f.at,0i64,200i64)
+    f.at=ms
+    if f.cloud!=cloud || f.posted!=posted {
+        // Preserve the displayed coefficients if a refresh interrupts a fade.
+        // High half: weight replacing the original sky. Low half: premultiplied
+        // optical depth. Unknown cells leave the original sky unmodified.
+        if f.prior.len()==0 {
+            f.prior=Vec.filled(MASK_CELLS,0u32)
+            f.next=Vec.filled(MASK_CELLS,0u32)
+        }
+        for i in 0u64..MASK_CELLS {
+            f.prior[i]=mask_mix(f.prior[i],f.next[i],f.k)
+            let p=128+i*8
+            if available && packet[p+7]&4!=0 {
+                let m=RegionReturn{cover:packet[p+3].to_i32(),state:((packet[p+7]>>5)&3).to_i32()}
+                let depth=std.f64.round(65535.0*region_cloud_cell(m,1.0)).to_u32()
+                f.next[i]=0xffff0000|depth
+            } else {f.next[i]=0}
+        }
+        f.cloud=cloud;f.posted=posted
+        f.age=0;f.paint=0;f.k=0
+        f.revision+=1
+        return
+    }
+    if f.prior.len()==0 || f.age>=MASK_FADE {return}
+    f.age=std.num.min(MASK_FADE,f.age+dt)
+    // Bound expensive lattice rebuilds even on a fast monitor. Only a
+    // visible, changed optical value invalidates the display.
+    if f.age-f.paint<125 && f.age<MASK_FADE {return}
+    f.paint=f.age
+    let k=std.f64.round(roof_curve(f.age.to_f64()/MASK_FADE.to_f64())*4096.0).to_u32()
+    if k!=f.k {f.k=k;f.revision+=1}
+    if f.age==MASK_FADE && f.cloud==0 {
+        f=WallpaperMask{at:ms,offset:offset,calendar:calendar,revision:f.revision+1}
+    }
+}
+
+@inline
+priv fn mask_cell(f:WallpaperMask,x:i32,y:i32)->u32 {
+    if x<0 || x>=384 || y<0 || y>=320 {return 0}
+    let i=(y*384+x).to_u64()
+    mask_mix(f.prior[i],f.next[i],f.k)
+}
+
+// Match the two sides of a measured cloud edge at the lower optical
+// depth. A clear centre therefore stays clear across its entire cell.
+// Missing neighbours do not vote. Fractional confidence is continuous
+// when a hole appears or disappears during an interrupted transition.
+@inline
+priv fn mask_edge(a:u32,b:u32)->f64 {
+    let missing=std.num.max((a>>16).to_i32()-(b>>16).to_i32(),0)
+    std.num.min(a&65535,(b&65535)+missing.to_u32()).to_f64()
+}
+
+priv fn mask_column(f:WallpaperMask,e:f64,n:f64,alt:f64,base:f64)->f64 {
+    if alt<=12500.0 || alt>=2000000.0 || f.prior.len()!=MASK_CELLS ||
+            e<320000.0 || e>=704000.0 || n<3712000.0 || n>=4032000.0 {return base}
+    let x=(e.to_i32()-320000)/1000
+    let y=(4031999-n.to_i32())/1000
+    let cell=mask_cell(f,x,y)
+    if cell==0 {return base}
+    let dx=(e-320500.0)*0.001-x.to_f64()
+    let dy=(4031500.0-n)*0.001-y.to_f64()
+    let xx=if dx<0.0 {x-1} else {x+1}
+    let yy=if dy<0.0 {y-1} else {y+1}
+    let gain=cloud_weight(alt,0,false)
+    let a=(cell&65535).to_f64()
+    let b=mask_edge(cell,mask_cell(f,xx,y))
+    let c=mask_edge(cell,mask_cell(f,x,yy))
+    let d=std.f64.min(std.f64.min(b,c),mask_edge(cell,mask_cell(f,xx,yy)))
+    let u=roof_curve(2.0*std.f64.abs(dx))
+    let v=roof_curve(2.0*std.f64.abs(dy))
+    let opacity=ridge_lerp(ridge_lerp(a,b,u),ridge_lerp(c,d,u),v)
+    let depth=base+(opacity*gain-(cell>>16).to_f64()*base)/65535.0
+    let edge=std.f64.min(std.f64.min(e-320000.0,704000.0-e),std.f64.min(n-3712000.0,4032000.0-n))
+    let w=roof_curve((alt-12500.0)/47500.0)*roof_curve(edge/12000.0)*(1.0-roof_curve((alt-600000.0)/1400000.0))
+    ridge_lerp(base,depth,w)
+}
+
+test "Wallpaper overhead clouds keep their geographic edges and ease through refresh, loss and sleep" {
+    let t=1798654224150i64
+    let x=551500.0
+    let y=3900500.0
+    let obs=NoaaObject{at:t-60000,posted:t/1000-25}
+    let packet=noaa_encode(NoaaRequest{ms:t,serial:1,live:false},t+43200000,obs,obs,
+        Vec.filled(122880,0u16),Vec.filled(122880,100u8),Vec.filled(122880,3u8))
+    let g=linux_weather_record(packet,region_scan_at(packet,t),t,true,false)
+    let c=cloud_choice(CloudReplay{},t,true,g,packet)
+    let f=WallpaperMask{}
+    wallpaper_cloud_mask(mut f,0,-43200000,false,g,c,packet)
+    let old=0.13
+    for i in 0i64..=225 {
+        wallpaper_cloud_mask(mut f,i*200,-43200000,false,g,c,packet)
+        let a=mask_column(f,x,y,66000.0,0.13)
+        assert a>=old && a-old<0.0015
+        if i==0 {assert a==old}
+        assert mask_column(f,x,y,12500.0,0.13)==0.13
+        assert mask_column(f,x,y,2000000.0,0.13)==0.13
+        assert mask_column(f,x,y,12501.0,0.13)-0.13<0.000001
+        old=a
+    }
+    assert old>0.30 && old<0.34
+    wallpaper_cloud_mask(mut f,45050,-43200000,false,LinuxWeatherGrid{},CloudChoice{},[])
+    assert mask_column(f,x,y,66000.0,0.13)==old
+    wallpaper_cloud_mask(mut f,86445050,-43200000,false,LinuxWeatherGrid{},CloudChoice{},[])
+    assert std.f64.abs(mask_column(f,x,y,66000.0,0.13)-old)<0.0015
+    for i in 1i64..=120 {wallpaper_cloud_mask(mut f,86445050+i*200,-43200000,false,LinuxWeatherGrid{},CloudChoice{},[])}
+    let falling=mask_column(f,x,y,66000.0,0.13)
+    assert falling<old && falling>0.13
+    wallpaper_cloud_mask(mut f,86469100,-43200000,false,g,c,packet)
+    assert mask_column(f,x,y,66000.0,0.13)==falling
+    for i in 1i64..=450 {wallpaper_cloud_mask(mut f,86469100+i*200,-43200000,false,g,c,packet)}
+    let lit=mask_column(f,x,y,66000.0,0.13)
+    assert lit>0.50 && lit<0.52
+    let mid=131u64*384+231
+    f.next[mid]=0xffff0000
+    assert mask_column(f,x+490.0,y,66000.0,0.13)<0.000001
+    assert mask_column(f,x+501.0,y,66000.0,0.13)<0.0001
+    f.next[mid]=0
+    assert mask_column(f,x,y,66000.0,0.13)==0.13
+    assert mask_column(f,x+501.0,y,66000.0,0.13)==lit
+    wallpaper_cloud_mask(mut f,86559150,0,false,LinuxWeatherGrid{},CloudChoice{},[])
+    assert f.prior.len()==0 && f.next.len()==0 && mask_column(f,x,y,66000.0,0.13)==0.13
+    wallpaper_cloud_mask(mut f,86559200,0,false,g,c,packet)
+    for i in 1i64..=451 {wallpaper_cloud_mask(mut f,86559200+i*200,0,false,LinuxWeatherGrid{},CloudChoice{},[])}
+    assert f.prior.len()==0 && f.next.len()==0
+}
