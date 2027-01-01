@@ -1,0 +1,262 @@
+namespace projector
+
+// Iris, beside South Point, east of its custom roof mask.
+// © OpenStreetMap contributors, way 472813585, Nevada 1798320081.
+// Half-open (row, first, end) spans in the original 2x field. Keep
+// the split at row 40. No expansion over the adjacent low building.
+const IRIS_X:i32=3917
+const IRIS_Y:i32=2772
+const IRIS_W:i32=28
+const IRIS_H:i32=48
+const IRIS_RUNS:[u8;159]=[
+    36,36,37, 37,34,38, 38,33,40, 39,32,41, 40,30,41, 40,42,43,
+    41,29,43, 42,28,44, 43,26,46, 44,24,44, 45,23,44, 46,22,43,
+    47,20,43, 48,20,41, 49,18,40, 50,16,39, 51,15,36, 52,14,34,
+    53,14,35, 54,15,33, 55,18,32, 56,18,30, 57,18,29, 58,18,27,
+    59,17,26, 60,17,30, 61,17,32, 62,16,32, 63,16,32, 64,16,32,
+    65,15,32, 66,15,31, 67,15,31, 68,14,30, 69,14,29, 70,14,29,
+    71,13,30, 72,13,30, 73,13,30, 74,12,29, 75,12,28, 76,12,27,
+    77,11,27, 78,11,26, 79,11,26, 80,10,26, 81,10,26, 82,9,26,
+    83,9,25, 84,14,24, 85,15,24, 86,15,22, 87,21,22
+]
+
+// USGS NV_ClarkCo_2_B22. Lower wings use the clean roof band,
+// approximately 32 m. The two supported top bands (38.35 and
+// 35.55 m) include mixed returns. Keep only their observed centers,
+// clipped again to the current footprint at quarter-sample resolution.
+priv fn iris_high(x:i32,y:i32)->u8 {
+    if x<3925 || x>3932 || y<2797 || y>2807 {return 18}
+    let top=[0x7cu8,0x44,0x66,0x22,0x06,0x76,0xc2,0x7a,0x5b,0x7f,0x30]
+    let step=[0u8,0x20,0x18,0x0c,8,8,4,4,4,0,0]
+    let bit=1u8<<(x-3925).to_u8()
+    let row=(y-2797).to_u64()
+    if top[row]&bit!=0 {21} else if step[row]&bit!=0 {20} else {18}
+}
+
+priv fn iris_pin(x:f64,y:f64)->MapPin {
+    MapPin{x:x-IRIS_X.to_f64()+MAP_LEFT.to_f64(),y:y-IRIS_Y.to_f64()}
+}
+
+priv fn iris_field(w:MapWay)->MapField {
+    // Match the seed origin and bloom phase of the padded valley sheet.
+    let f=terrain_cut(IRIS_W,IRIS_H,IRIS_X-NORTH_LEFT+128,IRIS_Y-MAP_H+128)
+    // These are the only road strokes touching the revealed strip or
+    // its mixed edges. Reuse the standard casing, path and aisle widths.
+    let aisle=[iris_pin(3934.977489,2782.536496),iris_pin(3929.103613,2778.440416)]
+    let path=[iris_pin(3917.785481,2802.568645),iris_pin(3920.343782,2800.693623),
+        iris_pin(3915.231493,2800.894366),iris_pin(3934.092924,2787.286325)]
+    for curb in [true,false] {
+        lay_road(mut f,aisle,MapWay{id:574577080,kind:.Lane,aisle:true},curb,false)
+        lay_road(mut f,path[..3],MapWay{id:1418534097,kind:.Trail},curb,false)
+        lay_road(mut f,path[2..],MapWay{id:1418534100,kind:.Trail},curb,false)
+    }
+    for i in 0u64..IRIS_RUNS.len()/3 {
+        map_span(mut f,w,0,MapBox{},IRIS_RUNS[3*i].to_i32(),IRIS_RUNS[3*i+1].to_i32(),
+            IRIS_RUNS[3*i+2].to_i32(),area_base(w),layer_height(w))
+    }
+    f
+}
+
+priv fn iris_steps(mut f:MapField)->Vec<u8> {
+    let tiles=Vec.filled(336,0u8)
+    for y in 0i32..f.rows {
+        for x in 0i32..f.cols {
+            let j=(y*f.cols+x).to_u64()
+            if f.height[j]==0 {continue}
+            let h=iris_high(IRIS_X+x/2,IRIS_Y+y/2)
+            f.height[j]=h.to_u32()<<24
+            let k=(y/4*(IRIS_W/2)+x/4).to_u64()
+            tiles[k]=std.num.max(tiles[k],h)
+        }
+    }
+    tiles
+}
+
+priv fn iris_sun(x:i32,y:i32)->u64 {
+    32+2*(((IRIS_Y+y-NORTH_TOP)/2)*SOLAR_W+(IRIS_X+x-NORTH_LEFT)/2).to_u64()
+}
+
+// RFS1 omits all-wall pixels. Check every existing receiver and the
+// SUN1 ground bit before touching either exposure or the shadow field.
+priv fn iris_matches(r:RoofReceivers,sun:[u8],before:[u32],after:[u32],tiles:[u8])->bool {
+    if r.rows.len()!=VALLEY_H.to_u64()+1 || sun.len()<SOLAR_BASE {return false}
+    let seen=0i32
+    let need=0i32
+    let written=0i32
+    for y in 0i32..IRIS_H {
+        let row=(IRIS_Y+y-NORTH_TOP).to_u64()
+        for j in r.rows[row].to_u64()..r.rows[row+1].to_u64() {
+            let face=r.faces[j]
+            let x=(face&0xffffffff).to_i32()+NORTH_LEFT-IRIS_X
+            if x<0 || x>=IRIS_W {continue}
+            let h=before[(y*IRIS_W+x).to_u64()]
+            if h==0 {continue}
+            if h!=(face>>32).to_u32() {return false}
+            seen+=1
+        }
+        for x in 0i32..IRIS_W {
+            let i=(y*IRIS_W+x).to_u64()
+            let at=iris_sun(x,y)
+            if x%2==0 && y%2==0 && tiles[(y/2*(IRIS_W/2)+x/2).to_u64()]!=0 &&
+                    sun[at]!=23 {return false}
+            if before[i]==0 {
+                if after[i]!=0 {return false}
+                continue
+            }
+            if before[i]!=0xffffffff {need+=1}
+            if after[i]!=0 && after[i]!=0xffffffff {written+=1}
+            if sun[at+1]&(1u8<<(x%2+2*(y%2)).to_u8())!=0 {return false}
+        }
+        // A row must free every slot needed by the next write.
+        if written>seen {return false}
+    }
+    seen==243 && seen==need && written==232
+}
+
+// All old pixels in the mask belong solely to this footprint or
+// grade. The prefix check above guarantees that each completed row
+// fits in the space just read. Avoid cloning the entire receiver list.
+priv fn iris_compact(mut r:RoofReceivers,before:[u32],after:[u32]) {
+    let first=(IRIS_Y-NORTH_TOP).to_u64()
+    let col=(IRIS_X-NORTH_LEFT).to_u64()
+    let out=r.rows[first].to_u64()
+    for row in first..VALLEY_H.to_u64() {
+        let start=r.rows[row].to_u64()
+        let end=r.rows[row+1].to_u64()
+        r.rows[row]=out.to_u32()
+        let local=row-first<IRIS_H.to_u64()
+        let base=(row-first)*IRIS_W.to_u64()
+        for j in start..end {
+            let f=r.faces[j]
+            let x=f&0xffffffff
+            if local && x>=col && x<col+IRIS_W.to_u64() && before[base+x-col]!=0 {continue}
+            r.faces[out]=f
+            out+=1
+        }
+        if !local {continue}
+        for x in 0u64..IRIS_W.to_u64() {
+            let h=after[base+x]
+            if h==0 || h==0xffffffff {continue}
+            r.faces[out]=(h.to_u64()<<32)|(col+x)
+            out+=1
+        }
+    }
+    r.rows[VALLEY_H.to_u64()]=out.to_u32()
+    r.faces.truncate(out)
+}
+
+// Both projections use identical seeds, road fragments and ambient
+// light. Carry the local difference into the restored plate, retaining
+// independent surroundings at mixed pixels. Never bake a cast shadow.
+priv fn iris_render(f:MapField,data:Survey)->Vec<u32> {
+    let light=Vec.filled(1344,0u32)
+    let dark=Vec.filled(1344,0u32)
+    let _=map_project(mut light,mut dark,f,data)
+    survey_night(light,mut dark,IRIS_W,IRIS_H,IRIS_X,IRIS_Y,[])
+    for c in dark {light.push(c)}
+    light
+}
+
+priv fn iris_apply(mut raw:[u8],at:u64,old:u32,next:u32) {
+    for j in 0u64..3 {
+        let shift=8*j.to_u32()
+        let d=((next>>shift)&255).to_i32()-((old>>shift)&255).to_i32()
+        raw[at+j]=std.num.clamp(raw[at+j].to_i32()+d,0,255).to_u8()
+    }
+}
+
+fn iris_install(mut map:South)->bool {
+    if !strip_matched(map) {return false}
+    let .Some(v)=map.valley else {return false}
+    if site_stamp(v.bytes,[3919i32,2774],22,44)!=0x872e8c50bcc040a0u64 {return false}
+    let .Some(src)=map.solar.data else {return false}
+    if std.bytes.load_u32_le(src,16)!=0x74a4f5fb {return false}
+    let data=Survey{points:Vec.with_capacity<MapPin>(0),ways:Vec.with_capacity<MapWay>(1)}
+    let w=MapWay{id:472813585,kind:.Tower,floors:12,closed:true}
+    data.ways.push(w)
+    let field=iris_field(w)
+    let crop=MapBox{right:IRIS_W,bottom:IRIS_H}
+    let before=roof_taps(field,crop)
+    let old=iris_render(field,data)
+    let tiles=iris_steps(mut field)
+    let after=roof_taps(field,crop)
+    if !iris_matches(map.solar.roofs,src,before,after,tiles) {return false}
+    let next=iris_render(field,data)
+    let .Some(valley)=move map.valley else {map.valley=.None;return false}
+    let .Some(sun)=move map.solar.data else {
+        map.valley=.Some(move valley)
+        map.solar.data=.None
+        return false
+    }
+    for y in 0i32..IRIS_H {
+        let first=site_offset(IRIS_X,IRIS_Y+y,IRIS_W)
+        for x in 0i32..IRIS_W {
+            let i=(y*IRIS_W+x).to_u64()
+            let at=iris_sun(x,y)
+            if x%2==0 && y%2==0 {
+                let h=tiles[(y/2*(IRIS_W/2)+x/2).to_u64()]
+                if h!=0 {sun[at]=h}
+            }
+            // Keep every unchanged facade and its original windows.
+            if before[i]==after[i] {continue}
+            if after[i]==0 {sun[at+1]|=1u8<<(x%2+2*(y%2)).to_u8()}
+            let off=32+3*(first+x.to_u64())
+            iris_apply(mut valley.bytes,off,old[i],next[i])
+            iris_apply(mut valley.bytes,off+3*VALLEY_SIZE,old[i+1344],next[i+1344])
+        }
+    }
+    map.valley=.Some(move valley)
+    map.solar.data=.Some(move sun)
+    iris_compact(mut map.solar.roofs,before,after)
+    map.solar.shade=.None
+    map.solar.epoch= -1
+    true
+}
+
+test "Iris reprojects one registered roof and restores the ground behind it" {
+    let w=MapWay{id:472813585,kind:.Tower,floors:12,closed:true}
+    let f=iris_field(w)
+    let crop=MapBox{right:IRIS_W,bottom:IRIS_H}
+    let a=roof_taps(f,crop)
+    let tiles=iris_steps(mut f)
+    let b=roof_taps(f,crop)
+    let low=0i32
+    let mid=0i32
+    let cap=0i32
+    for h in f.height {
+        match h>>24 {
+            18=>{low+=1},20=>{mid+=1},21=>{cap+=1},_=>{assert h==0}
+        }
+    }
+    assert low==570 && mid==40 && cap==167
+    let lower=0i32
+    let upper=0i32
+    for c in tiles {
+        if c==18 {lower+=1} else if c==21 {upper+=1} else {assert c==0}
+    }
+    assert lower==43 && upper==22
+    let changed=0i32
+    let hidden=0i32
+    let restored=0i32
+    for i in 0u64..a.len() {
+        if a[i]==0 {assert b[i]==0;continue}
+        hidden+=1
+        if a[i]!=b[i] {changed+=1}
+        if b[i]==0 {restored+=1}
+    }
+    assert hidden==443 && restored==46 && changed==270
+    // Aisle, wing, intermediate step and upper band.
+    assert a[9*28+14]==0x17171700 && b[9*28+14]==0
+    assert b[10*28+17]==0x12121212
+    assert b[19*28+11]==0x14141414 && b[20*28+9]==0x15151515
+    let data=Survey{points:Vec.with_capacity<MapPin>(0),ways:Vec.with_capacity<MapWay>(1)}
+    data.ways.push(w)
+    let pair=iris_render(f,data)
+    assert pair.len()==2688 && pair[20*28+9]!=pair[1344+20*28+9]
+}
+
+test "Iris exposure updates clip channels independently and preserve adjacent packed bytes" {
+    let raw=[9u8,5,100,250,7]
+    iris_apply(mut raw,1,0x0a2020,0x282400)
+    assert raw[0]==9 && raw[1]==0 && raw[2]==104 && raw[3]==255 && raw[4]==7
+}

@@ -1,0 +1,81 @@
+namespace projector
+
+// Sunset Station east hotel, Clark B22. BSN1 records code 4 for the
+// entire hotel and adjoining casino. Only the high hotel core is added
+// here. Keep the old grade, surface, low roof edges and lights intact.
+// One row per 2 x 2 caster footprint, starting at (5742, -574).
+// Lower median of at least three high samples with four building taps.
+// The height units are 0.55 codes per metre, as in basin_shadows.
+priv fn sunset_station_heights()->[u8;44] {
+    [33u8,32,33,33, 0, 0,33,33,33, 0,35,
+     32, 32,33,33,33,33,33,33, 0, 0,35,
+     33, 32,32,32,32,32,32,32,33,35,35,
+      0,  0, 0, 0, 0, 0, 0, 0,35,35,35]
+}
+
+// The original loader checks the full BSN1 CRC. Pin the directory,
+// local height rows and both adjoining rows of RGB24 packets too.
+priv fn sunset_station_registered(data:[u8])->bool {
+    if !basin_header(data) {return false}
+    let at=basin_tile(data,96,39)
+    if at!=199892912 || basin_pair(data,at)!=10 || basin_pair(data,at+2)!=1024 {return false}
+    let start=at+BASIN_BLOCK+16384
+    let z=at+BASIN_BLOCK+97*128+55
+    if std.hash.crc32c(data[z..z+396])!=0x774e9960 {return false}
+    for j in 0u64..2 {
+        let group=781+32*j
+        for i in group..group+4 {
+            if basin_pair(data,at+8+2*i)!=i+1 {return false}
+        }
+        let p=start+group*192
+        let crc=if j==0 {0xa7495eadu32} else {0xc7d198b6}
+        if std.hash.crc32c(data[p..p+768])!=crc {return false}
+    }
+    true
+}
+
+// solar_shift is bounded by the four-degree floor and strip_xy.
+// The longest reachable offset is 176 columns or 123 rows of the
+// half-resolution field. All nine receiving tiles have BSN1 entries.
+priv fn sunset_station_near(ix:i32,iy:i32)->bool {
+    ix>=95 && ix<=97 && iy>=38 && iy<=40
+}
+
+priv fn sunset_station_sweep(mut shade:[u8],ix:i32,iy:i32,l:BasinLight) {
+    if shade.len()!=16384 || l.level<=0 || l.strength<=0 || !sunset_station_near(ix,iy) {return}
+    let x=l.shift.x/1.1
+    let y=l.shift.y/1.1
+    let longest=std.f64.max(std.f64.abs(x),std.f64.abs(y))
+    if longest<=0.001 || longest>5.1 {return}
+    let dx=x/longest
+    let dy=y/longest
+    let left=(96-ix)*128+55
+    let top=(39-iy)*128+97
+    let mx=basin_reach(dx,longest,35)
+    let my=basin_reach(dy,longest,35)
+    if left+10+mx<0 || left-mx>=128 || top+3+my<0 || top-my>=128 {return}
+    let heights=sunset_station_heights()
+    let length=[0i32;36]
+    let end=[0u8;36]
+    for h in 32u64..36 {
+        let d=longest*h.to_f64()
+        length[h]=std.f64.ceil(d).to_i32()
+        end[h]=std.f64.round((1.0+d-length[h].to_f64())*255.0).to_u8()
+    }
+    // Same integer ray and fractional end as the regional pass.
+    // Max into its coverage before the existing single exposure.
+    for n in 1i32..=length[35] {
+        let u=left+std.f64.round(dx*n.to_f64()).to_i32()
+        let v=top+std.f64.round(dy*n.to_f64()).to_i32()
+        if u>=128 || u< -10 || v>=128 || v< -3 {continue}
+        for j in std.num.max(0,-v)..std.num.min(4,128-v) {
+            for i in std.num.max(0,-u)..std.num.min(11,128-u) {
+                let h=heights[(11*j+i).to_u64()].to_u64()
+                if n>length[h] {continue}
+                let p=((v+j)*128+u+i).to_u64()
+                let a=if n<length[h] {255u8} else {end[h]}
+                shade[p]=std.num.max(shade[p],a)
+            }
+        }
+    }
+}

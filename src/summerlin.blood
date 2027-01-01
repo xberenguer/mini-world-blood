@@ -48,6 +48,7 @@ fn summerlin_install(mut map:South,move sheet:WestSheet) {
     map.solar.canopy_edition.summerlin=sheet.canopy_crc
     map.solar.redrock_cells=redrock_solar_register(sheet.tiles,sheet.canopy_crc,map.survey_time)
     map.solar.redrock=map.solar.redrock_cells.len()==RR_SUN_SIZE
+    map.solar.summer_resort=summer_resort_register(sheet.tiles,sheet.canopy_crc,map.survey_time)
     map.solar.summerlin=.Some(move sheet.tiles)
     map.solar.shade=.None
     map.solar.epoch= -1
@@ -81,4 +82,73 @@ fn summerlin_pan(x:i32,y:i32)->Pan {
     let a=std.num.clamp(x,PAN_SUMMERLIN,PAN_FAR_EAST)
     let b=std.num.clamp(y,PAN_NORTH,PAN_FAR_SOUTH)
     Pan{x:a,y:b,sx:a,sy:b,tx:a,ty:b,extended:true,north:true,valley:true,west:true,summerlin:true}
+}
+
+// Resort at Summerlin, casino roof only (w135562000). Clark B22 patch 1.
+// Each bit covers four complete native samples with independent support
+// for rise 7, median 12.13 m. Missing and mixed returns stay unchanged.
+// Rows start at native (-3999,1142). Bit zero is the western sheet's
+// local tile column 1122. Keep all receiver bytes and road masks intact.
+const SUMMER_RESORT_BITS:[u64;11]=[
+    0x1f80,0x3fc0,0x5ec0,0x3fa0,0x2ff0,0x3ff0,
+    0x1f5e,0x079e,0x01cb,0x0077,0x0077
+]
+
+priv fn summer_resort_bit(i:i32,j:i32)->bool {
+    (SUMMER_RESORT_BITS[j.to_u64()]&(1u64<<i.to_u64()))!=0
+}
+
+priv fn summer_resort_register(tiles:[u8],edition:u32,stamp:u64)->bool {
+    if edition!=0x8b6271aa || stamp!=1798320081 || tiles.len()!=WEST_SUN_BYTES ||
+            SUMMERLIN_LEFT!= -6243 || NORTH_TOP!= -1664 || WEST_SUN_W!=1344 {return false}
+    for j in 0i32..11 {
+        for i in 0i32..15 {
+            if !summer_resort_bit(i,j) {continue}
+            let k=2*((1403+j)*WEST_SUN_W+1122+i).to_u64()
+            let prior=if i==13 && j==5 {6u8} else {4u8}
+            if tiles[k]!=prior || tiles[k+1]!=0 {return false}
+        }
+    }
+    true
+}
+
+// Raise outgoing rays only, after the current line has received light.
+priv fn summer_resort_line(mut horizon:[i32],across:bool,line:i32,lo:i32,hi:i32,
+        offset:i32,distance:i32,reach:i32) {
+    let x=1122-2*WEST_SUN_W
+    let y=1403i32
+    let fixed=if across {line-x} else {line-y}
+    if fixed<0 || fixed>=(if across {15} else {11}) {return}
+    let origin=if across {y} else {x}
+    let first=std.num.max(lo,origin)
+    let last=std.num.min(hi,origin+(if across {11} else {15}))
+    if first>=last {return}
+    for j in first..last {
+        let active=if across {summer_resort_bit(fixed,j-origin)} else {summer_resort_bit(j-origin,fixed)}
+        if active {
+            let ray=(offset+j).to_u64()
+            horizon[ray]=std.num.max(horizon[ray],distance+7*reach)
+        }
+    }
+}
+
+// One sparse source per occupied 8 x 8 cell. ws_project merges by maximum.
+priv fn summer_resort_wide(mut w:WideSun) {
+    let area=[0u32;20]
+    for j in 0i32..11 {
+        for i in 0i32..15 {
+            if summer_resort_bit(i,j) {
+                let k=((j+3)/4)*5+(i+2)/4
+                area[k.to_u64()]+=4
+            }
+        }
+    }
+    for k in 0i32..20 {
+        let n=area[k.to_u64()]
+        if n==0 {continue}
+        let span=std.f64.round(std.f64.sqrt(n.to_f64())).to_u32()
+        let pos=(WS_ZERO+(350+k/5)*WS_PITCH+280+k%5).to_u32()
+        w.sources.push(pos|(7u32<<24)|((span-1)<<21))
+    }
+    w.peak=std.num.max(w.peak,7)
 }
