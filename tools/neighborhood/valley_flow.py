@@ -179,12 +179,34 @@ def network(db, stats, withheld):
     return pieces
 
 
-def approach_flags(edge):
+# The 26 Dec 2026 survey splits Casino Center at Fremont. Both halves
+# of each divided carriageway and the two undivided ends are in scope.
+_NYE_CASINO_CENTER = frozenset((
+    14324403, 1427207954, 1427207957, 1427207955, 1427207956, 14298867,
+))
+# The county order includes both Flamingo entrances. These point to
+# Los Angeles or use destination:ref only, so matching exit names misses them.
+_NYE_FLAMINGO_ON = frozenset((
+    396508081, 14291239, 1001690189,  # SB
+    1509237378, 1509237377, 1509237376, 27831425, 843128990, 310264449,  # NB
+))
+
+
+def approach_flags(edge, lane=None):
     """Dated windows for affected *approaches*, in addition to existing owners.
 
     Boundary checks are in nominal local east/north metres, not screen axes.
     Keep through I-15 and the unrestricted parts of each road available.
     """
+    if edge.way in _NYE_CASINO_CENTER:
+        return 16
+    if edge.way in _NYE_FLAMINGO_ON:
+        return 8
+    # NB exit before the split. Only the right-hand lane is signed
+    # exclusively to Tropicana. The left also serves Frank Sinatra.
+    if (edge.way in (1452953901, 619151828) and edge.d == 1 and
+            edge.offsets == (-18, 18) and lane == 1):
+        return 8
     name = edge.road.key[1]
     p = edge.road.points
     a, b = [ground((p[i]/Q - 830.8245, p[i+1]/Q - 513.8031)) for i in (0, -2)]
@@ -273,7 +295,7 @@ def trace(run, lane):
             speed = min(speed, 3.6 if edge.road.tags.get('service') == 'local_access' else 5.0)
         if edge.road.tags['highway'] == 'living_street':
             speed = min(speed, 4.5)
-        flag = approach_flags(edge)
+        flag = approach_flags(edge, lane)
         if not centres:
             centres.append(part[0])
             side.append(offset)
