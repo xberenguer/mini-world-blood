@@ -1,5 +1,7 @@
 # Ballpark construction at Tropicana
 
+[Watch the day shift, earlier construction and work lights in ASCII](STRIP-VIEWS.md#the-tropicana-work-site)
+
 Choose **LV → Tropicana & Ballpark** on the Mac desktop or move to
 (1360, 1060) on either host with the registered south map. Look just
 above the middle of the frame. The clearing at Las Vegas Boulevard
