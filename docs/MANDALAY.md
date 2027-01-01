@@ -6,6 +6,11 @@
 
 From **South Strip**, move about one eighth of a screen right and one fifth down. Find the turquoise pool that opens like a fan toward a row of red shades. A white line forms at the bottom two seconds into the replay. Follow it past the [deep end](https://xberenguer.github.io/mini-world-blood/#view=1786217424000,1664,1364). The swimmers [rise with the crest](https://xberenguer.github.io/mini-world-blood/#view=1786217432000,1664,1364) and drift back. Watch the quieter water on the right for the last curl. Compare the [winter pool](https://xberenguer.github.io/mini-world-blood/#view=1798489831000,1664,1364).
 
+For the [towers and convention center](SOUTH-DISTRICT.md), use camera
+`1610 1230`. Follow the crease in the W, then the gold tower's three arms
+and [roof steps](BAY-DETAILS.md) past the beach. The local edition keeps
+the registered wave and swimmer timing of the earlier gallery.
+
 ## What sets the rhythm
 
 [MGM Resorts](https://www.mgmresorts.com/en/faq.html) gives a 90-second interval, a 3½-foot wave and four feet of average depth. MGM featured the wave pool in its [August 2026 guide](https://www.mgmresorts.com/en/blog/august-2026.html). [Hotel Tip Las Vegas](https://hoteltiplasvegas.com/mandalay-bay-vs-park-mgm/) recorded 9 AM to 6 PM daily hours on October 5. On December 28 the [resort](https://mandalaybay.mgmresorts.com/en/amenities/beach.html) listed a seasonal closure and noted that weather and events can affect hours.

@@ -6,6 +6,18 @@
 
 ## 1 January 2027
 
+### From the gold towers to the airport and Silverton
+
+The [south district](docs/SOUTH-DISTRICT.md) now carries 2,036 distinct
+surveyed outlines and parts through the same daylight and regional views.
+Watch the folds of the W and the ribs on Mandalay as the sun moves. Follow
+the low halls and solar fields toward the west hangars, then the runways
+to the terminal garages and cargo apron. South along the Boulevard,
+compare the outlet roofs, Silverton Village and the Bass Pro gables.
+The lodge shuttle and the [store walk](docs/BASSWALK.md) are modeled.
+The private input contains geometry and material classes. Its sources,
+reproduction checks and unresolved details are in the district guide.
+
 ### Ordinary trips from the Strip to Silverado Ranch
 
 <picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/life-aria-in.webp"><img src="docs/gallery/life-aria-in.gif" alt="A van slows at a signal on Frank Sinatra Drive and turns into the ARIA delivery entrance."></picture>

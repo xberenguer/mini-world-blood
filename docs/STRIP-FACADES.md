@@ -9,6 +9,22 @@ Photos support identity, materials and relative placement. Room occupancy,
 exact lamp intensity and the first day a design appeared are estimates.
 Publication and capture dates can differ.
 
+## Mandalay Bay to Silverton
+
+Reviewed January 1, 2027 UTC. The [district register](SOUTH-DISTRICT.md)
+lists the survey dates and reference views. Check at native scale in
+the morning and late afternoon, then at dusk and after dark. The map
+retains the surveyed streetscape when the replay clock changes.
+
+| Property and face | Evidence used | Remaining checks |
+| --- | --- | --- |
+| Mandalay Bay, pool side and both returns | 2022 relief and May 2024 imagery separate the three arms. [YESCO, June 2024](https://www.yesco.com/yesco-retrofits-neon-lighting-with-led-strips-on-mandalay-bay-delano-hotel-towers/) identifies the edge strips. Each face has its own glazing, verticals and crown. | Confirm the width of the rear ribs, lamp output and any current paid treatment. |
+| W Las Vegas, folded face and ends | The [December 18, 2024 launch](https://www.prnewswire.com/news-releases/w-las-vegas-debuts-at-mandalay-bay-302334703.html) and [December 19 account](https://www.yogonet.com/international/news/2024/12/19/89008-delano-hotel-completes-rebrand-as-w-las-vegas) support the high W. Keep the separate end cap and narrow roof. | The W can appear in older replays. The exact changeover hour, historic Delano lettering and hidden face remain unresolved. |
+| Four Seasons, casino and service side | [Podium survey](BAY-DETAILS.md) separates covered drives, low roofs, service returns and stepped solar fields. The hotel occupies floors of the main tower. | Check loading elevation, canopy lettering and the latest panel alignment. |
+| Luxor to the arena | [Neighboring returns](SOUTHNEIGHBORS.md) and the [August 2026 pool visit](https://www.casinos.com/us/news/luxor-pool-reopens-after-months-long-makeover-what-s-new) support the existing Luxor west treatments. | No verified replacement or end date for those prints. Recheck faces independently. |
+| Silverton and Bass Pro, entrance and angled returns | The 2023 lodge renovation, roof contractor and resort plan separate the entrance, store gables and pale roof fields. The [south walk](BASSWALK.md) follows the apron. | Check the pylon display, rear service wall and roof marker timing. No guessed playback. |
+| Hyatt Place and The Berkley | [Arrival and side views](SOUTH-DISTRICT.md#silverton-and-the-approach-from-the-north) separate the taller slab, west stair, opposed fins and south glazing. | Name lettering falls below normal character size. Check rear elevation and the measured offset of the Hyatt footprint. |
+
 ## Venetian, Palazzo and Venezia
 
 The [resort report](https://www.venetianlasvegas.com/content/dam/vlvweb/resort/about/business/venetian-csr-report-2026.pdf#page=34),

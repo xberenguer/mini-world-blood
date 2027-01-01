@@ -1,5 +1,17 @@
 # Road verification record
 
+## South Strip and airport, January 1, 2027
+
+The weekly valley run covered 171,095 lane paths, 214,044 modeled passages
+and 5,993,232 schedule samples. It found zero missing samples, 42,948 direct
+joins, one off-map excursion and zero broken joins. Follow the [Bass Pro
+walk](BASSWALK.md), [parking edges](DISTRICTPARKING.md) and [terminal
+approach](TERMINAL.md) at normal zoom. The pedestrian, shuttle and offline
+airport movements are simulations. Lot markings add no vehicle trips.
+Verify individual entrance restrictions, stall occupancy, turn pockets,
+signal timing and directional counts separately before treating those
+approaches as measured traffic.
+
 ## Daily trips on the final grid
 
 [Replay the 1× scenes](DAYLIFE.md) and compare with a build without

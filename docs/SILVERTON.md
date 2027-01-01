@@ -11,6 +11,11 @@ around the blue pool. The large low roof to its west belongs to the
 casino. The teal entrance canopy faces the two one-way drives to the
 south. `--valley-check` includes this camera at three winter exposures.
 
+The [new local survey](SOUTH-DISTRICT.md#silverton-and-the-approach-from-the-north)
+separates the Bass Pro gables, lodge, garage, Berkley and Hyatt. Follow
+the [short walk](BASSWALK.md) from the store, then compare the entrance
+islands and the drive at wider zoom. The linked gallery predates this work.
+
 ## What to look for
 
 All local times below are Pacific. The sample timestamps use Unix

@@ -68,6 +68,14 @@ top and bottom rows. Measure settled CPU separately from motion and upload.
 
 ## Terrain and buildings
 
+The [south district survey](SOUTH-DISTRICT.md) uses the Vegas relief,
+projection and sun. On January 1, 2027 nine comparisons at LAX and
+downtown Los Angeles matched the previous edition byte for byte, including
+the LAX approach sequence and day, dusk and night at regional scale.
+This verifies isolation. An equivalent pass in Los Angeles still needs
+local elevation returns, materials, operator maps, newer construction
+checks and its own motion and brightness review.
+
 At a change of resolution, test permanent roofs and walls before a
 detailed tile arrives and again after it settles. Zoom out and back at
 day, twilight and night. A venue closing may turn off a sign or windows.

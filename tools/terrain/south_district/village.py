@@ -120,7 +120,7 @@ def finish(grid, out, field, roads, buildings):
 
     # The formerly occupied square has a 3-tap registered extrusion in
     # SUN1. Replace its precise grade and projected outline with slab.
-    # This is the only non-airside ground exception to the old roof mask.
+    # Keep the exception local to this former footprint and its extrusion.
     old = grid.mask([grid.ways[1266403165][1].buffer(1.45)])
     projected = old.copy()
     for i in range(1, 4):

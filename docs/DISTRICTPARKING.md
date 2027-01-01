@@ -1,12 +1,7 @@
 # Parked paint on exposed South District lots
 
-In [south_district_load](../src/district.blood), directly after
-`map.solar.south_district=true`, replace the call to
-`district_canopy_install` with this single call.
-
-```blood
-district_parking_install(mut map,raw)
-```
+The [district loader](../src/district.blood) runs the parking check
+after registering both survey blocks and before clearing covered marks.
 
 Both projections and the checked SDT1 bytes must still be available.
 Run once before the view caches. The [helper](../src/districtparking.blood)
@@ -47,6 +42,14 @@ timed rows and fallback. Run the existing district canopy tests too.
 At `1782068400000`, compare the outlets at pan (4156,2690), field 64,
 near full-frame pixel (1127,961), then (4254,2898), field 128, near
 (1107,688). The candidate starts at world half-sample (5358,3587).
+The pale dividers are an aggregate treatment of surveyed parking rows.
+The [row calculation](../src/districtlots.blood) uses the directions of
+aisles in lots 143873364, 296779944, 222072048, 196825913, 1348713603 and
+303451688. Kitty Hawk has a tighter interval near 15.9 m. The other banks
+are about 18.7–19.2 m. The nominal 2.78 m stall spacing and paint strength
+are estimates. The registered approach has no new traffic or lamp path
+for these marks. Retain the dark aisle cut and the surrounding planted beds.
+
 Compare Town Square south at (2955,2305), field 64. Keep aisle and
 unmarked cells separate from brush cells in the comparison. Inspect
 the final ASCII through zoom changes, late sun and night. Check the

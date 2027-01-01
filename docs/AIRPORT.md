@@ -4,6 +4,12 @@
 
 [Replay the landing](https://xberenguer.github.io/mini-world-blood/#view=1798402811600,2682,1533) · Watch the gap between the wings and their shadow close over the runway.
 
+From [Mandalay Bay](SOUTH-DISTRICT.md#walk-the-new-area), follow the west
+hangars to the [paired runways](KLASWEST.md), [terminal](TERMINAL.md) and
+[east cargo apron](LAS-EAST-SLAB.md). The new roof profiles, garage links
+and pavement preserve the existing flight and gate simulation. The linked
+gallery shows an earlier edition.
+
 ## What moves
 
 The extended map shows KLAS at its registered scale. **Amber tails** mark simulated aircraft. In the offline city and time previews, aircraft land on 26L, 26R, 01L or 19R, taxi to four D gates, hold at the stand, push back and leave on 26R or 01R. Fewer of these trips run overnight. Flight assignments, speeds, taxi choices, occupancy and timing are simulated.
