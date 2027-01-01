@@ -12,7 +12,10 @@ from .grid import world
 BAY, W, PODIUM, CONVENTION, ARENA, GARAGE, SEASONS, PORCH = range(16, 24)
 STORE, BERKLEY, SILVER_DECK, HYATT, HANGAR, TERMINAL, HOTEL, SHED = range(24, 32)
 RETAIL, TANK, RESIDENTIAL, CANOPY, LODGE, SERVICE, CLUB, BRIDGE = range(32, 40)
+VACANT = 40
 FAMILY = {
+    457939120: VACANT,
+    457939128: VACANT,
     27858550: BAY,
     118347176: W,
     116660358: PODIUM,
@@ -73,8 +76,8 @@ EXCLUDE = {
     116770006,
     115645149,
     128025409,
-    457939120,
-    457939128,
+    172577645,
+    172577647,
     172577648,
     1420110079,
     118344867,
@@ -244,8 +247,9 @@ def buildings(grid, field, stats):
             or protected_zone(grid, key, p)
         ):
             continue
-        # No clipped outline outside the covered apron and adjoining sheets.
-        if p.area < 43 or not grid.bounds.buffer(-1).contains(p.centroid):
+        # Process a shared boundary on both sheets, even when the centroid
+        # lies on the opposite side of the overlap. Grid.inside resolves it.
+        if p.area < 43 or not grid.bounds.intersects(p):
             continue
         candidates.append((key, p, family(key, tags)))
     # Physical priority, not OSM file order. Resolve overlapping podiums
@@ -273,7 +277,7 @@ def buildings(grid, field, stats):
             continue
         z = field.height[box]
         lo, hi = RANGE.get(kind, (2.5, 15))
-        good = cover & (z >= lo) & (z <= hi)
+        good = cover & grid.mask_valid[box] & (z >= lo) & (z <= hi)
         if np.count_nonzero(good) < max(4, cover.sum() * 0.36):
             continue
         occupied = np.count_nonzero(cover & grid.inside[box])

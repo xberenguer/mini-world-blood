@@ -1,0 +1,147 @@
+namespace projector
+
+// Resolve the three equally spaced blades in metres. At speed the
+// average coverage of an annulus is three chord widths / circumference.
+// The pale outer segments are visible on the occupied aerial ring.
+priv fn west_blades(e:f64,n:f64,r:f64,pose:WestRotor)->f64 {
+    let along=e*pose.e+n*pose.n
+    let cross=std.f64.abs(e*pose.n-n*pose.e)
+    let side=if along>=0.8660254*cross-0.5*along {cross}
+        else {std.f64.abs(0.8660254*along+0.5*cross)}
+    let stopped=0.24*std.f64.max(0.0,1.0-side/1.3)
+    stopped+pose.blur*(0.93/(std.f64.TAU*r)-stopped)
+}
+
+@derive(Copy)
+struct WestApronPose {current:WestRotor,prior:WestRotor,weight:f64}
+
+priv fn west_apron_pose(phase:i64,join:MotionJoin)->WestApronPose {
+    let now=west_apron_rotor(phase)
+    let k=if phase==join.outgoing {0u32} else {std.num.min(256u32,join.weight)}
+    WestApronPose{current:now,prior:if k==0 {now} else {west_apron_rotor(join.outgoing)},
+        weight:k.to_f64()/256.0}
+}
+
+priv fn west_apron_blade(p:MapPin,d:Beam,h:f64,pose:WestApronPose)->(f64,bool) {
+    let a=west_apron_axis()
+    let e=p.x+d.e*h-a.x*1.5
+    let n=p.y+d.n*h-a.y*1.5
+    let r2=e*e+n*n
+    if r2>=36.0 {return (0.0,false)}
+    let r=std.f64.sqrt(r2)
+    if r<0.55 {return (0.55,false)}
+    let k=west_blades(e,n,r,pose.current)
+    if pose.weight>0.0 {k+=(west_blades(e,n,r,pose.prior)-k)*pose.weight}
+    (k*std.f64.min(1.0,(5.345-r)/1.3+0.5),r>3.55)
+}
+
+// Use the same fuselage, tail duct and stabilizer as a typed H130,
+// without the report layer's powered lamps, markings or flight count.
+priv fn west_apron_hull(p:MapPin,d:Beam)->(f64,f64) {
+    let a=west_apron_axis()
+    let e=p.x+d.e*rotor_body_height(.H130)
+    let n=p.y+d.n*rotor_body_height(.H130)
+    let plan=rotor_plan(.H130)
+    let u=plan.hub+(e*a.x+n*a.y-1.5)*32.0/10.68
+    let v=std.f64.abs(e*a.y-n*a.x)*28.0/10.69
+    let edge=rotor_silhouette(plan,u,v)
+    (std.f64.clamp(0.5+edge*0.25,0.0,1.0),u)
+}
+
+// The two low runners follow rotor_hull's skid spacing and span.
+priv fn west_apron_skids(p:MapPin,d:Beam)->f64 {
+    let a=west_apron_axis()
+    let e=p.x+d.e*0.12
+    let n=p.y+d.n*0.12
+    let u=std.f64.abs(e*a.x+n*a.y-1.5)
+    let v=std.f64.abs(e*a.y-n*a.x)
+    let gap=std.f64.abs(v-rotor_skid(rotor_plan(.H130))*10.69/28.0)
+    0.10*std.f64.max(0.0,1.0-gap/1.35)*std.f64.clamp((2.25-u)/1.5,0.0,1.0)
+}
+
+// Recast onto the lit slab. Resolve a single
+// maximum where rotor and body overlap. Camera rays and sun rays see
+// the same geometry, including both phases on a dial release.
+priv fn west_apron_pixel(base:u32,raw:[u8],x:i32,y:i32,l:WestApronLight,pose:WestApronPose)->u32 {
+    let at=MapPin{x:(x.to_f64()-0.5)*0.5,y:(y.to_f64()-0.5)*0.5}
+    let p=gate_metres(at,west_apron_pad())
+    let r2=gate_sq(p)
+    // The nearest edge of apron 183152836 is 14.27 m from this centre.
+    if r2>196.0 || !west_apron_open(raw,x,y) {return base}
+    let hull=west_apron_hull(p,l.eye)
+    let blade=west_apron_blade(p,l.eye,3.34,pose)
+    let skid=west_apron_skids(p,l.eye)
+    let cast=std.f64.max(west_apron_hull(p,l.solar).0,west_apron_skids(p,l.solar))*l.body
+    let sweep=west_apron_blade(p,l.solar,3.34,pose).0*l.rotor
+    let dim=(92.0*std.f64.max(cast,sweep)+0.5).to_i32()
+    let ring=std.f64.max(0.0,1.0-std.f64.abs(std.f64.sqrt(r2)-7.55)/1.40)
+    let paint=(42.0*ring+0.5).to_u32()
+    if dim==0 && paint==0 && hull.0<=0.0 && blade.0<=0.0 && skid<=0.0 {return base}
+    if !west_apron_ray(raw,at,0.0,beam_view()) {return base}
+    let lit=(dim>0 || paint>0) && west_apron_ray(raw,at,0.0,l.sun)
+    let c=base
+    if paint>0 {c=twilight(if lit {l.paint} else {solar_tone(l.paint,86)},c,paint)}
+    if dim>0 && lit {c=solar_tone(c,dim)}
+    if skid>0.0 {c=twilight(l.skid,c,(skid*256.0+0.5).to_u32())}
+    if hull.0>0.0 {
+        let body=if hull.1>9.0 {l.glass} else if hull.1< -11.0 {l.tail} else {l.shell}
+        // A blade can also intercept the sun above the cabin.
+        let h=rotor_body_height(.H130)
+        let q=MapPin{x:p.x+l.eye.e*h,y:p.y+l.eye.n*h}
+        let shade=west_apron_blade(q,l.solar,3.34-h,pose).0
+        let ink=solar_tone(body,(80.0*shade*l.rotor).to_i32())
+        c=twilight(ink,c,(hull.0*236.0+0.5).to_u32())
+    }
+    if blade.0>0.0 {
+        c=twilight(if blade.1 {l.tip} else {l.blade},c,(blade.0*256.0+0.5).to_u32())
+    }
+    twilight(c,base,l.day)|(base&0xff000000)
+}
+
+fn west_apron_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,map:South,pan:Pan,
+        clock:DistrictClock,t:VegasTime,join:MotionJoin) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !west_apron_ready(map,t) {return}
+    let .Some(data)=map.solar.data else {return}
+    let level=conditions_light(t,clock.sky)
+    let l=west_apron_light(data,map.light,t,level,clock.sun ?? air_sun(t,level))
+    let pose=west_apron_pose(clock.phase,join)
+    let b=west_apron_box()
+    for y in std.num.max(2*b.top,pan.y)..std.num.min(2*b.bottom,pan.y+1664) {
+        for x in std.num.max(2*b.left,pan.x)..std.num.min(2*b.right,pan.x+2560) {
+            let k=((y-pan.y)*2560+x-pan.x).to_u64()
+            let c=west_apron_pixel(pix[k],data,x,y,l,pose)
+            if c==pix[k] {continue}
+            pix[k]=c
+            let col=(x-pan.x)/5
+            let row=(y-pan.y+1)/7
+            mark_foreground(mut keys,col,row)
+            tiles=tiles|(1u64<<(8*(row/34)+col/64).to_u64())
+        }
+    }
+}
+
+// The moving samples stay out of cached travel pages. Reuse the airport
+// area filter at the selected field scale, before moving jets and rain.
+fn west_apron_wide(mut field:[u32],map:South,left:i32,top:i32,n:i32,flights:FlightPool,
+        now:i64,phase:i64,t:VegasTime,level:i32,join:MotionJoin) {
+    let box=west_apron_box()
+    if field.len()!=1280*832 || !wide_event_visible(box,left,top,n) ||
+            !west_apron_ready(map,t) || airport_mode(flights,now)!=.Model ||
+            !west_apron_clear(flights,0) {return}
+    let .Some(data)=map.solar.data else {return}
+    let l=west_apron_light(data,map.light,t,level,air_sun(t,level))
+    let pose=west_apron_pose(phase,join)
+    let patch=[0u32;168]
+    for y in box.top..box.bottom {
+        for x in box.left..box.right {
+            let old=klas_crop_floor((x-VALLEY_TILE_LEFT)*128-left+64,(y-VALLEY_TILE_TOP)*128-top+64,n,field)
+            let a=west_apron_pixel(old,data,2*x,2*y,l,pose)
+            let b=west_apron_pixel(old,data,2*x+1,2*y,l,pose)
+            let c=west_apron_pixel(old,data,2*x,2*y+1,l,pose)
+            let d=west_apron_pixel(old,data,2*x+1,2*y+1,l,pose)
+            let ink=avg(avg(a,b),avg(c,d))
+            if ink!=old {patch[((y-box.top)*14+x-box.left).to_u64()]=ink|0x1000000}
+        }
+    }
+    wide_event_composite(mut field,patch,14,box,left,top,n,true)
+}

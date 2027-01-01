@@ -1,0 +1,208 @@
+namespace projector
+
+// An open patch in an otherwise blank synthetic SUN1. Use the real
+// camera, flight guard and ASCII pass without a local map or live feed.
+priv fn west_apron_test_sun()->Vec<u8> {
+    let raw=Vec.filled(SOLAR_BASE,0u8)
+    std.bytes.store_u32_le_slice(mut raw,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut raw,4,1798320081)
+    std.bytes.store_u32_le_slice(mut raw,8,0x2135795e)
+    std.bytes.store_u32_le_slice(mut raw,12,0xd8ab8858)
+    std.bytes.store_u32_le_slice(mut raw,16,0x74a4f5fb)
+    for y in 700i32..718 {
+        for x in 1635i32..1654 {
+            raw[33+2*((y-NORTH_TOP)/2*SOLAR_W+(x-NORTH_LEFT)/2).to_u64()]=15
+        }
+    }
+    raw
+}
+
+priv fn west_apron_test_map()->South {
+    let map=no_extension()
+    let raw=west_apron_test_sun()
+    map.solar.data=.Some(move raw)
+    map.survey_time=1798320081
+    map.gates.fitted=true
+    map.gates.size=57
+    map.light=Vec.filled(SOUTH_SIZE,0xa4938du32)
+    map
+}
+
+test "KLAS west apron admits only an empty model and a compatible daylight view" {
+    let time=vegas_date(1782925751486)
+    let pan=Pan{x:2010,y:588,extended:true}
+    let map=west_apron_test_map()
+    let pool=FlightPool{}
+    assert west_apron_visible(pan,map,pool,0,time)
+    assert !west_apron_visible(Pan{extended:true},map,pool,0,time)
+    pan.road_backdrop=true
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pan.road_backdrop=false
+    assert !west_apron_visible(pan,map,pool,0,vegas_date(1798272000000))
+    assert !west_apron_visible(pan,map,pool,1,time)
+    pool.tracking=true
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pool.tracking=false
+    pool.stamp=1782925751486
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pool.stamp=1
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pool.stamp=0
+    pool.lines[47].key=1
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pool.lines[47].key=0
+    pool.arrivals[3].key=1
+    assert !west_apron_visible(pan,map,pool,0,time)
+    pool.arrivals[3].key=0
+    map.gates.fitted=false
+    assert !west_apron_visible(pan,map,pool,0,time)
+    map.gates.fitted=true
+    map.survey_time+=1
+    assert !west_apron_visible(pan,map,pool,0,time)
+}
+
+test "KLAS west apron sits inside the surface report fence and clear of the three service paths" {
+    assert on_airfield(36.09641847, -115.16139028)
+    let p=west_apron_pad()
+    assert std.f64.abs(p.x-1643.843)<0.002 && std.f64.abs(p.y-707.945)<0.002
+    for path in 0i32..3 {
+        for i in 0i32..=100 {
+            let q=service_pin(path,i*service_length(path)/100)
+            assert gate_sq(gate_metres(q,p))>2400.0*2400.0
+        }
+    }
+    for slot in 0i32..4 {
+        let knot=stand_knot(slot,0)
+        let ll=airport_geo(knot.east.to_f64(),knot.north.to_f64())
+        assert gate_sq(gate_metres(strip_xy(ll.0,ll.1),p))>2000.0*2000.0
+    }
+}
+
+test "KLAS west apron coasts clockwise, stops and resolves both release clocks on one mast" {
+    let t=1782925751486i64
+    assert west_apron_start(t/7200000)==t-77000
+    let a=west_apron_rotor(t)
+    let b=west_apron_rotor(t+100)
+    let rest=west_apron_rotor(t+7000)
+    let before=west_apron_rotor(t-77000)
+    assert a.n*b.e-a.e*b.n>0.0 && a.blur==0.0
+    assert before.e==rest.e && before.n==rest.n && rest.blur==0.0
+    assert west_apron_rotor(t-34000).blur==1.0
+    let pos=west_apron_axis()
+    let tip=MapPin{x:1.5*pos.x+4.0*a.e,y:1.5*pos.y+4.0*a.n}
+    let prior=west_apron_pose(t,MotionJoin{})
+    let after=west_apron_pose(t+7000,MotionJoin{})
+    let held=west_apron_pose(t+7000,MotionJoin{outgoing:t,weight:256})
+    let half=west_apron_pose(t+7000,MotionJoin{outgoing:t,weight:128})
+    let high=west_apron_blade(tip,Beam{},0.0,prior)
+    let low=west_apron_blade(tip,Beam{},0.0,after)
+    assert high.1 && high.0>0.23 && low.0<0.06
+    assert std.f64.abs(west_apron_blade(tip,Beam{},0.0,held).0-high.0)<0.00001
+    assert std.f64.abs(west_apron_blade(tip,Beam{},0.0,half).0-(low.0+high.0)*0.5)<0.00001
+}
+
+test "KLAS west apron rejects covered taps and traces the reflected slab and sun separately" {
+    let raw=west_apron_test_sun()
+    let day=Vec.filled(SOUTH_SIZE,0xa4938du32)
+    let t=vegas_date(1782925751486)
+    let sky=sky_bands(t.sunlight)
+    let ray=beam_sun(t)
+    let dark=west_apron_glass(raw,day,ray,0.0,sky)
+    let glass=west_apron_glass(raw,day,ray,1.0,sky)
+    let reflected=(709*MAP_W+1643-MAP_LEFT).to_u64()
+    day[reflected]=0xd2c8b9
+    assert glass!=dark && west_apron_glass(raw,day,ray,1.0,sky)!=glass
+    let i=32+2*((709-NORTH_TOP)/2*SOLAR_W+(1643-NORTH_LEFT)/2).to_u64()
+    raw[i]=16
+    assert !west_apron_ray(raw,MapPin{x:1643.0,y:709.0},0.0,ray)
+    let blocked=west_apron_glass(raw,day,ray,1.0,sky)
+    day[reflected]=0x272730
+    assert west_apron_glass(raw,day,ray,1.0,sky)==blocked
+    raw[i]=0
+    assert west_apron_open(raw,3288,1417)
+    raw[i+1]=0
+    assert !west_apron_open(raw,3288,1417)
+    let light=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    let pose=west_apron_pose(1782925751486,MotionJoin{})
+    assert west_apron_pixel(0x756851,raw,3288,1417,light,pose)==0x756851
+}
+
+test "KLAS west apron casts only toward the receiving side and loses the shadow without direct sun" {
+    let raw=west_apron_test_sun()
+    let day=[0u32;1]
+    let base=0xa4938du32
+    let pose=west_apron_pose(0,MotionJoin{})
+    // This tap is off the parked outline and inside the painted circle.
+    let t=VegasTime{sun_up:600000,cast_east: -800000,sunlight:65536,daylight:256}
+    let am=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    assert west_apron_pixel(base,raw,3285,1418,am,pose)!=base
+    t.cast_east=800000
+    let pm=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    assert west_apron_pixel(base,raw,3285,1418,pm,pose)==base
+    t.cast_east= -800000
+    t.beam_visible=0
+    let eclipse=west_apron_light(raw,day,t,t.sunlight,air_sun(t,t.sunlight))
+    assert west_apron_pixel(base,raw,3285,1418,eclipse,pose)==base
+}
+
+@overflow(wrap)
+priv fn west_apron_test_hash(pix:[u32])->u64 {
+    let h=14695981039346656037u64
+    for y in 810u64..850 {
+        for x in 1250u64..1300 {h=(h^pix[2560*y+x].to_u64())*1099511628211}
+    }
+    h
+}
+
+test "KLAS west apron moves in finished ASCII and restores the same held camera exactly" {
+    let ms=1782925751486i64
+    let t=vegas_date(ms)
+    let map=west_apron_test_map()
+    let pan=Pan{x:2011,y:589,extended:true}
+    let clock=DistrictClock{now:ms,phase:ms,sun:.Some(air_sun(t,t.sunlight))}
+    let src=Vec.filled(1280*832,0xa4938du32)
+    let pix=Vec.filled(2560*1664,0xa4938du32)
+    let keys=Vec.filled(patch_cells(),0u64)
+    let tiles=0u64
+    let rows=[0u64;238]
+    for j in 114u64..124 {rows[j]=3u64<<31}
+    let _=project_rows(mut pix,src,mut keys,mut tiles,rows)
+    let clean=west_apron_test_hash(pix)
+    let first=0u64
+    for dt in [0i64,7000,0] {
+        clock.phase=ms+dt
+        tiles=0
+        west_apron_draw(mut pix,mut keys,mut tiles,map,pan,clock,t,MotionJoin{})
+        assert tiles!=0
+        ascii_finish(mut pix,keys)
+        let hash=west_apron_test_hash(pix)
+        assert hash!=clean
+        if dt!=0 {assert hash!=first}
+        else if first!=0 {assert hash==first}
+        else {first=hash;assert ascii_frame(pix)}
+        let reset=[0u64;238]
+        foreground_rows(mut reset,keys)
+        assert project_rows(mut pix,src,mut keys,mut tiles,reset)>0
+        assert west_apron_test_hash(pix)==clean
+    }
+}
+
+test "KLAS west apron wide uses one field pass and rejects the reported view" {
+    let map=west_apron_test_map()
+    let ms=1782925751486i64
+    let t=vegas_date(ms)
+    let field=Vec.filled(1280*832,0xa4938du32)
+    let n=191i32
+    let x=(1644-VALLEY_TILE_LEFT)*128-640*n
+    let y=(708-VALLEY_TILE_TOP)*128-416*n
+    west_apron_wide(mut field,map,x,y,n,FlightPool{stamp:ms},ms,ms,t,t.sunlight,MotionJoin{})
+    for row in 410u64..422 {
+        for col in 633u64..647 {assert field[1280*row+col]==0xa4938d}
+    }
+    west_apron_wide(mut field,map,x,y,n,FlightPool{},ms,ms,t,t.sunlight,MotionJoin{})
+    let changed=0i32
+    for row in 410u64..422 {
+        for col in 633u64..647 {if field[1280*row+col]!=0xa4938d {changed+=1}}
+    }
+    assert changed>0 && changed<70
+}

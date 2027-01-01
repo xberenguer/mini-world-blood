@@ -1,0 +1,135 @@
+namespace projector
+
+// One occupied ring on the east edge of the Koval apron, NAIP 2024-05-16.
+// Body and rotor never enter the flight pool. See docs/WESTAPRON.md.
+priv fn west_apron_pad()->MapPin {strip_xy(36.09641847, -115.16139028)}
+priv fn west_apron_box()->MapBox {MapBox{left:1637,top:702,right:1651,bottom:714}}
+
+priv fn west_apron_clear(pool:FlightPool,count:i32)->bool {
+    // Waiting, a quiet feed and stale fixes are all distinct from the model.
+    if count!=0 || pool.tracking || pool.stamp!=0 {return false}
+    for i in 0u64..pool.lines.len() {if pool.lines[i].key!=0 {return false}}
+    for i in 0u64..pool.arrivals.len() {if pool.arrivals[i].key!=0 {return false}}
+    true
+}
+
+priv fn west_apron_ready(map:South,t:VegasTime)->bool {
+    if t.sun_up<=400000 || t.daylight<=0 || t.sunlight<=0 || map.light.len()!=SOUTH_SIZE ||
+            map.gates.size!=57 || !map.gates.fitted {return false}
+    let .Some(data)=map.solar.data else {return false}
+    data.len()>=SOLAR_BASE &&
+        klas_west_registered(data,map.survey_time,std.bytes.load_u32_le(data,8),map.gates.fitted)
+}
+
+fn west_apron_visible(pan:Pan,map:South,flights:FlightPool,count:i32,t:VegasTime)->bool {
+    let b=west_apron_box()
+    pan.extended && !pan.road_backdrop && south_overlap(pan,b.left,b.top,b.right,b.bottom) &&
+        west_apron_ready(map,t) && west_apron_clear(flights,count)
+}
+
+// Simulated ground run, independent of all four D gate turns. One short
+// start, idle and coast in a two-hour interval, only in strong daylight.
+// Integrate the changing speed so neither seeking nor camera motion can
+// restart the rotor. An integral number of turns rejoins the parked pose.
+@derive(Copy)
+struct WestRotor {e:f64,n:f64,blur:f64}
+
+priv fn west_apron_start(slot:i64)->i64 {
+    slot*7200000+600000+auto_seed(slot,164384).to_i64()*6
+}
+
+priv fn west_apron_rotor(phase:i64)->WestRotor {
+    let age=phase-west_apron_start(phase/7200000)
+    let turns=0.0f64
+    let speed=0.0f64
+    if age>0 && age<84000 {
+        let sec=age.to_f64()/1000.0
+        if sec<24.0 {
+            speed=sec/8.0
+            turns=sec*speed*0.5
+        } else if sec<56.0 {
+            speed=3.0
+            turns=36.0+(sec-24.0)*3.0
+        } else {
+            speed=(84.0-sec)*3.0/28.0
+            turns=174.0-(84.0-sec)*speed*0.5
+        }
+    }
+    // Clockwise seen from above. Blend to swept area before aliasing.
+    let a=1.36+turns*std.f64.TAU
+    WestRotor{e:std.f64.sin(a),n:std.f64.cos(a),blur:roof_curve((speed-0.8)/1.3)}
+}
+
+// The diameter and hub offset use the existing EC30 drawing. In the
+// aerial the nose points about 295 degrees true. The mast is about
+// 1.5 m forward of the centre of the 15.1 m ring.
+priv fn west_apron_axis()->MapPin {MapPin{x: -0.906308,y:0.422618}}
+
+priv fn west_apron_point(d:f64)->MapPin {
+    let a=west_apron_axis()
+    let q=gate_pixels(d*a.x,d*a.y)
+    let p=west_apron_pad()
+    MapPin{x:p.x+q.x,y:p.y+q.y}
+}
+
+// Fine pixel centres lie a quarter sample on either side of a map
+// sample. Reject a partial hit on any contributing ground receiver.
+priv fn west_apron_open(raw:[u8],x:i32,y:i32)->bool {
+    let i=(x-1)/2
+    let j=(y-1)/2
+    klas_open(raw,i,j) && klas_open(raw,i+1,j) &&
+        klas_open(raw,i,j+1) && klas_open(raw,i+1,j+1)
+}
+
+priv fn west_apron_ray(raw:[u8],p:MapPin,h:f64,ray:Beam)->bool {
+    ray.z>0.0 && beam_trace(raw,beam_grid(),p.x,p.y,h,ray,(465.0-h)/ray.z,0.0).kind==0
+}
+
+// One visible side pane looks down at actual lit pavement. Resolve the
+// first hit, then check its own ray to the sun. A blocked hit or a wall
+// contributes no apron return. No proxy light on the ground.
+priv fn west_apron_glass(raw:[u8],day:[u32],sun:Beam,power:f64,sky:SkyBands)->u32 {
+    let p=west_apron_point(3.45)
+    let normal=beam_unit(Beam{e: -0.60,n: -0.79,z:0.15})
+    let eye=beam_view()
+    let ray=beam_mirror(eye,normal)
+    let hit=beam_trace(raw,beam_grid(),p.x,p.y,1.65,ray,12.0,0.0)
+    let glass=sun_pixel(0x434d54,0x242931,sky)
+    if hit.kind==1 {
+        let x=std.f64.round(hit.x).to_i32()
+        let y=std.f64.round(hit.y).to_i32()
+        let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+        if k<day.len() && klas_open(raw,x,y) &&
+                west_apron_ray(raw,MapPin{x:hit.x,y:hit.y},0.0,sun) {
+            let slab=sun_pixel(day[k],0,sky)
+            glass=twilight(slab,glass,(power*44.0).to_u32())
+        }
+    }
+    if !west_apron_ray(raw,p,1.65,sun) {return glass}
+    let gloss=beam_specular(eye,normal,sun,0.24,1.50)
+    twilight(0xe6ded0,glass,(power*std.f64.min(50.0,340.0*gloss)).to_u32())
+}
+
+@derive(Copy)
+struct WestApronLight {
+    sun:Beam,eye:Beam,solar:Beam,day:u32,body:f64,rotor:f64
+    shell:u32,glass:u32,tail:u32,paint:u32,blade:u32,tip:u32,skid:u32
+}
+
+priv fn west_apron_light(raw:[u8],day:[u32],t:VegasTime,level:i32,light:AircraftSun)->WestApronLight {
+    let ray=beam_sun(t)
+    let sky=sky_bands(level)
+    let mast=west_apron_point(1.5)
+    let body=if west_apron_ray(raw,mast,rotor_body_height(.H130),ray) {light.power} else {0.0}
+    let rotor=if west_apron_ray(raw,mast,3.34,ray) {light.power} else {0.0}
+    let direct=beam_specular(beam_view(),Beam{z:1.0},ray,0.19,1.48)
+    let metal=twilight(0xe7decb,0x52504d,(rotor*std.f64.min(64.0,440.0*direct)).to_u32())
+    let fade=roof_curve((t.sun_up.to_f64()-400000.0)/100000.0)
+    WestApronLight{sun:ray,eye:beam_inverse(0.0,0.275),solar:beam_inverse( -light.x, -light.y),
+        day:(256.0*fade+0.5).to_u32(),body:body,rotor:rotor,
+        shell:sun_pixel(tint(0x864946,(body*16.0).to_i32()),0x342a29,sky),
+        glass:west_apron_glass(raw,day,ray,light.power,sky),
+        tail:sun_pixel(0xbb8755,0x473226,sky),paint:sun_pixel(0xd6cfc3,0x544d45,sky),
+        blade:sun_pixel(metal,0x313238,sky),tip:sun_pixel(0xd9d6c8,0x464442,sky),
+        skid:sun_pixel(0x484849,0x26252a,sky)}
+}

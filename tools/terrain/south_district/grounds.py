@@ -29,7 +29,7 @@ CLEARANCE = {
     "track": 3,
 }
 SILVER_ROWS = {196508109: 1, 196508110: 2, 196508106: 3, 1421473767: 4}
-CLOSED = {698245953, 1540376037, 1357845889, 1125260326}
+CLOSED = {698245953, 1357845889, 1125260326}
 # Local area masks and curb layout. Empty land and the two columns remain
 # independent of any proposal for a wheel, stadium or future resort.
 
@@ -138,7 +138,6 @@ def classify(grid, field, buildings):
             ((e > 272) & (e < 428) & (n > 300) & (n < 446))
             | ((e < -245) & (n > 310))
             | ((e > 503) & (e < 871) & (n > 23) & (n < 275))
-            | ((e > 582) & (e < 708) & (n > 1170))
             | ((e < 892) & (n > 1280))
         )
         walks = (e > 139) & (e < 469) & (n > 366) & (n < 813)
@@ -194,6 +193,12 @@ def classify(grid, field, buildings):
     )
     kind[growth] = PLANT
     plan[growth] = np.clip(np.rint(h[growth]), 0, 14).astype("u1")
-    out[blocked | buildings] = 0
+    from . import frontage
+
+    if grid.name == "silver":
+        frontage.silver(grid, out, blocked, buildings, h)
+    if grid.name in ("bay", "north"):
+        frontage.east_strip(grid, out, blocked, buildings)
+    out[(blocked & (kind != RETAIN)) | buildings] = 0
     uprights(grid, out)
     return out

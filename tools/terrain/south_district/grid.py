@@ -99,6 +99,7 @@ class Grid:
             & (n >= base_n)
             & (n < base_n + rows * SPACING)
         )
+        self.mask_valid = self.inside.copy()
         # Never paint the immutable first-city illustration or a partial
         # duplicate from one of the deliberately overlapping input margins.
         self.inside &= (self.x >= 1380) | (self.y >= 832)

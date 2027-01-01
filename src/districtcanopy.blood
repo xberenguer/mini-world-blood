@@ -1,0 +1,88 @@
+namespace projector
+
+// A car spans at most three half-samples. Two leaves of a radius-two
+// crown can be four half-samples apart. Keep the whole possible brush
+// if any part still shows, even across a CNP1 lane or block boundary.
+priv fn district_canopy_hidden(b:DistrictBlock,plan:[u8],sun:[u8],seen:[u8],
+        x:i32,y:i32,kind:u8)->bool {
+    let r=kind.to_i32()
+    if x<r || y<r || x+r>=b.w || y+r>=b.h || b.day[(y*b.w+x).to_u64()]>>24!=4 {return false}
+    let stride=8*b.w.to_u64()
+    for j in (y-r)..=(y+r) {
+        for i in (x-r)..=(x+r) {
+            let k=(j*b.w+i).to_u64()
+            let marked=(seen[k]&kind)!=0
+            // Full projection alone can be an intervening roof or wall.
+            // Only an exposed grade receiver proves these plan taps won.
+            if marked && (b.day[k]>>24!=4 ||
+                    (sun[district_sun_index(b.x+i,b.y+j)+1]&district_sun_bit(b.x+i,b.y+j))==0) {return false}
+            let base=2*stride*j.to_u64()+8*i.to_u64()
+            for offset in [0u64,4,stride,stride+4] {
+                let p=base+offset
+                let m=plan[p]
+                if m==5 {return false} // Measured planting anywhere within reach.
+                if !marked {continue}
+                // Cars only yield to lot paint. Small crowns also yield
+                // to concrete, the paved walk, apron and other paving.
+                if plan[p+1]!=0 || (m!=1 && (kind==1 || (m!=2 && m!=3 && m!=7 && m!=11))) {return false}
+            }
+        }
+    }
+    true
+}
+
+// CNP1 starts at (-6243,-1664). Its 8-bit lanes need not line up with
+// the district edge. Snapshot both classes before clearing any bit.
+priv fn district_canopy_block(mut cover:[u8],b:DistrictBlock,plan:[u8],sun:[u8])->i32 {
+    let left=2*(b.x+6243)
+    let top=2*(b.y+1664)
+    let seen=Vec.filled(b.day.len(),0u8)
+    let removed=0i32
+    for pass in 0i32..2 {
+        for row in top/16..(top+2*b.h+15)/16 {
+            for col in left/32..(left+2*b.w+31)/32 {
+                let index=64u64+4*(row*CANOPY_COLS+col).to_u64()
+                let start=std.bytes.load_u32_le(cover,index).to_u64()
+                let stop=std.bytes.load_u32_le(cover,index+4).to_u64()
+                for j in start..stop {
+                    let at=CANOPY_START+2*j
+                    let code=cover[at+1].to_i32()
+                    let kind=((code&3)+1).to_u8()
+                    let v=row*16+(code>>4)-top
+                    if kind>2 || v<0 || v>=2*b.h {continue}
+                    let lane=col*32+8*((code>>2)&3)-left
+                    for bit in 0i32..8 {
+                        let flag=1u8<<bit.to_u8()
+                        let u=lane+bit
+                        if (cover[at]&flag)==0 || u<0 || u>=2*b.w {continue}
+                        if pass==0 {seen[(v/2*b.w+u/2).to_u64()]|=kind}
+                        else if district_canopy_hidden(b,plan,sun,seen,u/2,v/2,kind) {
+                            cover[at]&=255u8^flag
+                            removed+=1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    removed
+}
+
+// Once at install, after ULN1 and both district projections, before
+// creating any view caches. The validated CNP1 buffer becomes a runtime
+// mask. Empty lanes stay in place for canopy_project. Never serialize it.
+fn district_canopy_install(mut grid:SolarGrid,raw:[u8],bay:DistrictBlock,silver:DistrictBlock) {
+    if !grid.south_district || grid.canopy is .None || raw.len()!=DISTRICT_BYTES ||
+            std.bytes.load_u32_le(raw,12)!=DISTRICT_CRC ||
+            bay.x!=1024 || bay.y!=336 || bay.w!=1312 || bay.h!=1072 || bay.day.len()!=1312*1072 ||
+            silver.x!=2384 || silver.y!=2000 || silver.w!=704 || silver.h!=528 || silver.day.len()!=704*528 {return}
+    let .Some(sun)=grid.data else {return}
+    if !canopy_registered(grid.canopy_edition,sun,557152606) {return}
+    let .Some(cover)=move grid.canopy else {grid.canopy=.None;return}
+    if canopy_valid(cover) {
+        let a=district_canopy_block(mut cover,bay,raw[64..64+DISTRICT_BAY_BYTES],sun)
+        let b=district_canopy_block(mut cover,silver,raw[64+DISTRICT_BAY_BYTES..],sun)
+        if a+b>0 {grid.canopy_cache=CanopyCache{}}
+    }
+    grid.canopy=.Some(move cover)
+}

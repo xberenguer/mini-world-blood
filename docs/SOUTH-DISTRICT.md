@@ -26,7 +26,8 @@ stay out of the public tree. All drawing, lighting and motion run in Blood.
 
 ## Evidence and limits
 
-Heights are measurements above a local ground fit, quantized to half a
+Outside the replacement aviation campus, heights are estimated from
+measurements above a local ground fit, quantized to half a
 native sample. They describe roofs and equipment. They are not official
 architectural dimensions. Fields with fewer than 36% plausible observations
 inside the outlined shape are excluded. Lower and upper percentiles are
@@ -40,7 +41,56 @@ checked independently of the material classifier.
 | Bass Pro Shops 196508094, lodge 196508099 | Main field near 10.5 m and ridge near 16 m. [Roof contractor photos](https://commroof.com/portfolio/bass-pro-shops-at-silverton-casino/) and [lodge guide](https://resort.silvertoncasino.com/) separate gables, returns and bright recoated fields. [Sign contractor](https://www.ydesignbuild.com/projects/silverton) and the B22 returns place the pylon east of the lodge. | No ad loop, unknown marker cadence. The pylon survey predates the newer display. |
 | Berkley 1036290086, Hyatt Place 1036290862, garage 196508107 | Main roofs near 47.8, 18.7 and 14 m. [Berkley gallery](https://www.vacationvillageresorts.com/berkley_las_vegas/resort_images.html) and [Hyatt builder](https://commercelp.com/projects/silverton-hyatt-place-hotel/). | Guest use, precise sign pixels and facade trim remain estimates. |
 | Las Vegas Village and SkyVue | The [May 2026 column photos](https://lasvegasthenandnow.com/the-other-vegas-ferris-wheel/) agree with two clusters of returns near 72.5 m. [October memorial work](https://www.fox5vegas.com/2026/10/02/today-construction-begins-forever-one-memorial-las-vegas/) occupies only part of the festival site. | No wheel, proposed towers, through street or completed memorial. Keep unresolved work footprints open. |
-| West LAS | Hangars, terminal and service blocks use the shared 2022–24 sources checked against the later outlines. [LAS](https://www.harryreidairport.com/newsroom/news-articles/new-customs-and-border-protection-facility-debuts-at-las) and [the architect](https://www.pgal.com/portfolio/signature-aviation-netjets-terminal-hangar-facilities-at-harry-reid-international-airport-las/) confirm a 2026 facility opening. | Program areas do not specify new roof outlines. Avoid moving the old NetJets name or inferring replacement hangars and aircraft from a rendering. |
+| West LAS | Hangars, terminal and service blocks use the shared 2022–24 sources checked against the later outlines. [LAS](https://www.harryreidairport.com/newsroom/news-articles/new-customs-and-border-protection-facility-debuts-at-las) and [the architect](https://www.pgal.com/portfolio/signature-aviation-netjets-terminal-hangar-facilities-at-harry-reid-international-airport-las/) confirm a 2026 facility opening. | The three later buildings use FAA filing points checked against construction imagery. No operator reassignment at the Haven-side buildings. |
+
+## Later changes
+
+[The airport](https://www.harryreidairport.com/newsroom/news-articles/new-customs-and-border-protection-facility-debuts-at-las)
+confirmed the customs opening in September. [PGAL](https://www.pgal.com/news/pgal-celebrates-opening-of-new-private-aviation-campus-at-harry-reid-international-airport/)
+reported the campus opening on December 11, 2026.
+The [September 2025 overhead comparison](https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/export?bbox=664510,3994750,664943,3995120&bboxSR=32611&imageSR=32611&size=930,795&format=jpg&f=image)
+shows three buildings in progress east of the curved access road. The image
+service changes over time. The checked edition was dated September 12,
+with a stated horizontal accuracy of 8.47 m.
+
+The [June 4](https://oeaaa.faa.gov/oeaaa/services/caseList/date/NRA?start=2024-06-04&end=2024-06-05)
+and [June 11](https://oeaaa.faa.gov/oeaaa/services/caseList/date/NRA?start=2024-06-11&end=2024-06-12)
+FAA 2024-AWP filings supply 38 building points. Heights are proposed feet
+above grade with 4D accuracy. Use these as approximate relative steps.
+No field survey of the final parapets, cladding or entrance canopy was
+available. Keep mobile cranes and the unresolved 85 ft object out.
+
+| From north to south | Filed heights | Treatment |
+| --- | --- | --- |
+| Signature and customs, [5055–5073](https://oeaaa.faa.gov/oeaaa/services/case/2024-AWP-5059-NRA) | 17, 22, 28 ft | Low ends, raised central band, blue-grey roof |
+| EJM, [5025–5032](https://oeaaa.faa.gov/oeaaa/services/case/2024-AWP-5025-NRA) | 21, 44 ft | Lower west strip, pale main bay over former way 172577648 |
+| NetJets, [5043–5053](https://oeaaa.faa.gov/oeaaa/services/case/2024-AWP-5048-NRA) | 20–42 ft terminal, 32 and 49 ft hangar | Glazed north end, darker long roof in place of the two east–west buildings 172577645 and 172577647. Leave Pinball Hall of Fame separate. |
+
+An explicit apron code clears the former displaced roofs and retires old
+solar peaks only in fully covered cells. The [west apron model](WESTAPRON.md)
+uses a different site, no extra flight record and no additional night light.
+
+[Diamond Inn](https://www.reviewjournal.com/business/whats-next-after-closed-motel-on-strip-fails-to-sell-at-auction-3511897/)
+and the [boarded bar](https://www.reviewjournal.com/business/boarded-up-bar-on-strip-ditches-damaged-sign-3390211/)
+keep low dark buildings. [White Sands was demolished](https://www.reviewjournal.com/local/the-strip/boarded-up-motel-on-strip-torn-down-without-demolition-permit-3223367/).
+The memorial's northeast parcel remains graded ground. Its exact staging
+and the future of the closed properties remain open.
+
+## Small details
+
+The Bass Pro lot has seven paired island ends, a separate bowed median,
+and an approximately 19.3 m repeating bank. Repaint only exposed low
+ground within the existing road exclusions. Eight explicitly mapped
+crossings terminate at kerbs. Their fine spacing is modeled. An optional
+registered canopy mask drops obsolete parked-car and tree shadows only
+where the whole brush is concealed on open paved ground. Underlying
+marks with nearby planting or partial visibility are retained.
+
+Mirrored walls trace the same four rays as other receivers. Full glazing
+retains three eighths of the direct shadow while the sky stays reflected.
+Visible windows on Mandalay, W, The Berkley and Hyatt Place follow the
+selected clock. The small fades are modeled, with lower occupancy late at
+night. No new flashing patterns or advertisements are inferred.
 
 ## Local preparation
 

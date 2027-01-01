@@ -1,0 +1,75 @@
+namespace projector
+
+test "District canopy keeps visible car ends across a block split and clips both lanes" {
+    // The window starts six half-samples into block 336. Row 8 maps
+    // to source y=3. The partial car sample at x=13 protects x=12
+    // across the split, while x=9 and x=15 really were repainted.
+    let b=DistrictBlock{x:NORTH_LEFT+3,y:NORTH_TOP+1,w:18,h:7,day:Vec.filled(126,0x04796e69u32)}
+    b.day[3*18+13]=0x03796e69
+    let sun=Vec.filled(district_sun_index(b.x+17,b.y+6)+2,15u8)
+    let plan=[0u8;2016]
+    for i in 0u64..504 {plan[4*i]=1}
+    let data=[255u8,128, 64,133, 16,134, 32,135, 129,140, 17,128, 255,132]
+    let cover=Vec.filled(CANOPY_START+data.len(),0u8)
+    std.bytes.store_u32_le_slice(mut cover,64+4*337,5)
+    std.bytes.store_u32_le_slice(mut cover,64+4*338,7)
+    for i in 0u64..data.len() {cover[CANOPY_START+i]=data[i]}
+    assert district_canopy_block(mut cover,b,plan,sun)==3
+    // One whole small crown lane went empty. Larger crowns, both
+    // clipped edges and every class and position key stay unchanged.
+    let want=[255u8,128, 0,133, 16,134, 32,135, 128,140, 1,128, 255,132]
+    for i in 0u64..want.len() {assert cover[CANOPY_START+i]==want[i]}
+    assert district_canopy_block(mut cover,b,plan,sun)==0
+}
+
+test "District canopy requires all four exposed grade taps and keeps real planting" {
+    let b=DistrictBlock{x:NORTH_LEFT,y:NORTH_TOP,w:7,h:7,day:Vec.filled(49,0x04847472u32)}
+    let sun=Vec.filled(district_sun_index(b.x+6,b.y+6)+2,15u8)
+    let plan=[0u8;784]
+    for i in 0u64..196 {plan[4*i]=1}
+    let seen=[0u8;49]
+    seen[24]=3
+    assert district_canopy_hidden(b,plan,sun,seen,3,3,1)
+    assert district_canopy_hidden(b,plan,sun,seen,3,3,2)
+    for at in [360u64,364,416,420] {
+        plan[at]=2
+        assert !district_canopy_hidden(b,plan,sun,seen,3,3,1)
+        assert district_canopy_hidden(b,plan,sun,seen,3,3,2)
+        for ground in [0u8,4,5,12,24] {
+            plan[at]=ground
+            assert !district_canopy_hidden(b,plan,sun,seen,3,3,2)
+        }
+        plan[at]=1
+        plan[at+1]=7
+        assert !district_canopy_hidden(b,plan,sun,seen,3,3,1)
+        plan[at+1]=0
+    }
+    // A measured crown or a surviving small leaf two source columns
+    // away protects the tree. The shorter parked brush cannot reach it.
+    plan[376]=5
+    assert !district_canopy_hidden(b,plan,sun,seen,3,3,2)
+    assert district_canopy_hidden(b,plan,sun,seen,3,3,1)
+    plan[376]=1
+    seen[26]=2
+    b.day[26]=0
+    assert !district_canopy_hidden(b,plan,sun,seen,3,3,2)
+    assert district_canopy_hidden(b,plan,sun,seen,3,3,1)
+    b.day[26]=0x04847472
+    let k=district_sun_index(b.x+3,b.y+3)+1
+    sun[k]&=255u8^district_sun_bit(b.x+3,b.y+3)
+    assert !district_canopy_hidden(b,plan,sun,seen,3,3,1)
+    assert !district_canopy_hidden(b,plan,sun,seen,3,3,2)
+}
+
+test "District canopy leaves missing companions and an uninstalled district alone" {
+    let grid=SolarGrid{south_district:true,canopy_cache:CanopyCache{counts:Vec.filled(1,7u8)}}
+    let empty=DistrictBlock{}
+    district_canopy_install(mut grid,[],empty,empty)
+    assert grid.canopy is .None && grid.canopy_cache.counts[0]==7
+    grid.canopy=.Some(Vec.filled(1,19u8))
+    district_canopy_install(mut grid,[],empty,empty)
+    grid.south_district=false
+    district_canopy_install(mut grid,[],empty,empty)
+    let .Some(original)=grid.canopy else {assert false;return}
+    assert original.len()==1 && original[0]==19 && grid.canopy_cache.counts[0]==7
+}

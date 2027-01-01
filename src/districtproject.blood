@@ -24,12 +24,14 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
             let start=(4*(4*y*2*b.w+4*x+2)).to_u64()
             let high=0u8
             let count=0i32
+            let cleared=false
             for j in 0u64..4 {
                 let line=start+8*j*b.w.to_u64()
                 for i in 0u64..4 {
                     let p=line+4*i
                     if plan[p]==0 {continue}
                     let rise=plan[p+1]
+                    if plan[p]==7 && plan[p+3]==255 {cleared=true}
                     if plan[p]==24 {
                         let m=district_metres(2*b.x+4*x+2+i.to_i32(),2*b.y+4*y+j.to_i32())
                         rise=district_bass_rise(m,rise.to_i32()).to_u8()
@@ -38,7 +40,9 @@ priv fn district_casters(b:DistrictBlock,plan:[u8],mut sun:[u8]) {
                     count+=1
                 }
             }
-            if high==0 {continue}
+            // Only the rechecked west-apron volumes can retire an older
+            // peak. A partially covered neighbour never loses its height.
+            if high==0 && !(cleared && count==16) {continue}
             let at=district_sun_index(b.x+2*x+1,b.y+2*y)
             sun[at]=if count==16 {high} else {std.num.max(high,sun[at])}
         }
@@ -51,7 +55,7 @@ priv fn district_old_night(x:i32,y:i32,dark:[u32],valley:[u8])->u32 {
     std.bytes.load_u32_le(valley,32+3*(pos+VALLEY_SIZE))&0xffffff
 }
 
-priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,sun:[u8],
+priv fn district_column(mut strip:[DistrictTap],mut openings:Vec<DistrictOpening>,plan:[u8],b:DistrictBlock,u:i32,sun:[u8],
         dark:[u32],valley:[u8]) {
     let front=2*b.h
     let x=b.x+u/2
@@ -70,9 +74,10 @@ priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,
         let a=2*b.x+u
         let c=2*b.y+v
         if h==0 {
-            if (sun[district_sun_index(x,y)+1]&district_sun_bit(x,y))!=0 {
+            let open=(sun[district_sun_index(x,y)+1]&district_sun_bit(x,y))!=0
+            if open || (kind==7 && detail==255) {
                 let old=district_old_night(x,y,dark,valley)
-                strip[v.to_u64()]=district_ground(kind,s,detail,a,c,old)
+                strip[v.to_u64()]=district_ground(kind,s,detail,a,c,if open {old} else {0x22212a})
             }
         } else {
             if top>=0 {
@@ -84,6 +89,9 @@ priv fn district_column(mut strip:[DistrictTap],plan:[u8],b:DistrictBlock,u:i32,
                 if wall.day!=0 {
                     // The height shifts the receiver back to the same grade
                     // ray used for its roof. Never paint the noon cast into RGB.
+                    if kind==16 || kind==17 || kind==25 || kind==27 {
+                        district_opening(mut openings,kind,a,2*b.y+r,v-r,wall)
+                    }
                     let height=std.num.max(1,v-r).to_u32()
                     strip[r.to_u64()]=DistrictTap{day:wall.day,night:wall.night|(height<<24)}
                 }
@@ -149,11 +157,12 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
     let heights=Vec.filled(size,0xfefefefeu32)
     let len=(2*b.h).to_u64()
     let scratch=Vec.filled(2*len,DistrictTap{})
+    let openings=Vec.with_capacity<DistrictOpening>(1280)
     let count=0i32
     for x in 0i32..b.w {
         for tap in mut scratch {tap=DistrictTap{}}
         for i in 0u64..2 {
-            district_column(mut scratch[len*i..len*(i+1)],plan,b,2*x+i.to_i32(),sun,dark,valley)
+            district_column(mut scratch[len*i..len*(i+1)],mut openings,plan,b,2*x+i.to_i32(),sun,dark,valley)
         }
         for y in 0i32..b.h {
             let value=district_pixel(mut b,mut sun,x,y,scratch)
@@ -166,6 +175,7 @@ fn district_project(mut b:DistrictBlock,plan:[u8],mut sun:[u8],mut roofs:RoofRec
             if value!=0xfefefefe {count+=1}
         }
     }
+    b.openings=move openings
     replace_roof_window(mut roofs,mut heights,b.x,b.y,b.w,b.h)
     count
 }

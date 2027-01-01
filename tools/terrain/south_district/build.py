@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import grounds, roofs
+from . import dewey, grounds, roofs
 from .grid import BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
@@ -41,6 +41,7 @@ def panel(root, block, names, ways, stats):
         base = grounds.classify(grid, field, footprints)
         take = raised[..., 0] != 0
         base[take] = raised[take]
+        dewey.campus(grid, base)
         grid.data[grid.inside] = base[grid.inside]
         print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
         del grid, field, raised, footprints, base, take
@@ -74,8 +75,8 @@ def survey(root, destination):
     bay = panel(root, BAY, ("bay", "corridor", "north", "hangar"), ways, stats)
     silver = panel(root, SILVER, ("silver",), ways, stats)
     data = encode([bay, silver])
-    counts = np.bincount(bay[..., 0].ravel(), minlength=40) + np.bincount(
-        silver[..., 0].ravel(), minlength=40
+    counts = np.bincount(bay[..., 0].ravel(), minlength=41) + np.bincount(
+        silver[..., 0].ravel(), minlength=41
     )
     print("buildings", len({v["key"] for v in stats}), "kinds", counts)
     for c, m in [

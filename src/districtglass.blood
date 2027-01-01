@@ -1,0 +1,79 @@
+namespace projector
+
+// Half-sample positions are kept only on the visible face. Lower towers
+// behind roof returns and underground bays never create a second window.
+@derive(Copy)
+struct DistrictOpening {x:i32,y:i32,style:i32,seed:i32}
+
+// Miniature three-by-five crown lettering. Twelve characters fit the
+// observed extent at native scale without widening the tower.
+priv fn bay_crown(x:i32,y:i32)->bool {
+    if x<0 || x>=47 || y<0 || y>=5 || x%4==3 {return false}
+    let letters=[0x5fedu32,0x2bed,0x5ffd,0x6b6e,0x2bed,0x4927,0x2bed,0x5a92,0,0x6bae,0x2bed,0x5a92]
+    letters[(x/4).to_u64()]&(1u32<<(14-3*y-x%4).to_u32())!=0
+}
+
+priv fn district_opening(mut windows:Vec<DistrictOpening>,kind:i32,u:i32,y:i32,z:i32,wall:DistrictTap) {
+    let c=wall.day&0xffffff
+    let style=0i32
+    if kind==16 || kind==17 {
+        if c==0xfff1da && kind==17 && z>=72 {style=3}
+        else if c==0x886136 && kind==16 && z>=66 {style=4}
+        else if z>=15 && z<=64 && z%2==0 && u%3==1 &&
+                (c&255)<140 && grain(u,z)%7<=2 {style=1}
+    } else if kind==25 {
+        if c==0x9d774b {style=5}
+        else if z%3==1 && z>=3 && u%3==0 && (c==0x45626a || c==0x40565b ||
+                c==0x56524c || c==0x524e49) {style=2}
+    } else if kind==27 && c==0x4e5757 && u%3==0 {style=2}
+    if style!=0 {
+        windows.push(DistrictOpening{x:u,y:y,style:style,seed:grain(u,y)})
+    }
+}
+
+fn district_glass_visible(p:Pan,b:DistrictBlock)->bool {
+    if !p.extended || p.road_backdrop || b.openings.len()==0 {return false}
+    if b.x==1024 {return p.x<2975 && p.x>2644-2560 && p.y<2128 && p.y>1950-1664}
+    p.valley && p.x<5736 && p.x>5390-2560 && p.y<4706 && p.y>4588-1664
+}
+
+// Illustrative occupancy, tied to the same selected civil time and
+// overnight lull as the lodge. Do not animate the photographed signage.
+priv fn district_room(o:DistrictOpening,now:i64,quiet:i32)->i32 {
+    let elapsed=room_phase(now,o.x,o.y)
+    let duration=110000+o.seed%137000
+    let edge=std.num.min(elapsed,duration-elapsed)
+    let active=lamp_fade(edge,12000)
+    let strength=if o.style==1 {132i32} else {119}
+    active*strength*(256-quiet*3/4)/65536
+}
+
+fn district_glass_draw(mut pix:[u32],mut keys:[u64],mut tiles:u64,b:DistrictBlock,p:Pan,
+        now:i64,t:VegasTime,level:i32) {
+    if pix.len()!=2560*1664 || keys.len()<512*238 || !district_glass_visible(p,b) {return}
+    let dark=256-std.num.clamp(level/256,0,256)
+    let minute=t.hour*60+t.minute
+    let quiet=lamp_fade(minute,195)*(256-lamp_fade(minute-360,100))/256
+    for o in b.openings {
+        let x=o.x-p.x
+        let y=o.y-p.y
+        if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+        let c=0u32
+        let alpha=0i32
+        if o.style==1 || o.style==2 {
+            if dark==0 {continue}
+            alpha=district_room(o,now,quiet)*dark/256
+            c=if o.seed%9==0 {0x9ab2c1} else if o.seed%4==1 {0xe2c396} else {0xe2a75e}
+        } else if o.style==3 {
+            c=0xf2e2c7
+            alpha=156+dark/5
+        } else if o.style==4 {
+            c=twilight(0xe7ba73,0x865e39,dark.to_u32())
+            alpha=137
+        } else if o.style==5 {
+            c=twilight(0xd9ac67,0x886942,dark.to_u32())
+            alpha=104
+        }
+        if alpha>0 {hotel_dot(mut pix,mut keys,mut tiles,x,y,c,alpha.to_u32())}
+    }
+}
