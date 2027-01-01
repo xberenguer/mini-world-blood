@@ -1,0 +1,147 @@
+namespace projector
+
+// Pure fixtures assume an empty road only where explicitly marked.
+// Production must use truck_prepare and the actual registered packets.
+priv fn truck_empty_road()->TruckBook {
+    let b=truck_round(1799172000000i64)
+    b.ready=true
+    b
+}
+
+test "Fresh uses Tuesday counter hours and independent weekly stops" {
+    let b=truck_round(1799172000000i64)
+    assert !b.ready && b.counter==1799164080000i64
+    assert b.leave[0]==1799165100000i64 && b.leave[4]==1799170265391i64
+    assert truck_visit(b,b.leave[0]+3500).ticket==0
+    let dwell=[21i64,19,23,21]
+    for i in 0u64..4 {
+        assert b.leave[i+1]-b.leave[i]-truck_span(i)==60000*dwell[i]
+    }
+    // Same date after a seek, then summer daylight time and winter again.
+    assert truck_round(1799165100015i64)==b
+    let june=truck_round(1812474000000i64)
+    assert june.leave[0]==1812438000000i64+455*60000
+    assert truck_round(1799776800000i64).leave[0]==1799740800000i64+474*60000
+    // Monday, Saturday, and Tuesday holidays July 4, Christmas and Jan 1.
+    for ms in [1799085600000i64,1799517600000,1846342800000,1892916000000,1893520800000] {
+        let closed=truck_round(ms)
+        assert closed.counter==0 && !closed.ready
+    }
+}
+
+test "Fresh waits for registered traffic and reuses the whole day across a pan" {
+    let f=HomeFleet{}
+    let map=no_extension()
+    let at=1799165103000i64
+    let box=home_bounds(valley_pan(7226,1414))
+    let prior=TruckBook{}
+    assert truck_prepare(prior,f,map,MapBox{},at)==prior
+    let absent=truck_prepare(prior,f,map,box,at)
+    assert !absent.ready && truck_visit(absent,at).ticket==0
+    let booked=truck_empty_road()
+    assert truck_prepare(booked,f,map,box,at+60000)==booked
+    assert truck_prepare(booked,f,map,box,at-60000)==booked
+    assert !truck_prepare(booked,f,map,box,at+86400000).ready
+}
+
+test "Fresh preserves one ticket through four invisible service breaks and finishes once" {
+    let b=truck_empty_road()
+    assert truck_visit(b,b.counter-1).ticket==0
+    for j in 0u64..5 {
+        let at=if j==0 {b.counter} else {b.leave[j-1]+truck_span(j-1)}
+        let waiting=truck_visit(b,at)
+        assert waiting.ticket==TRUCK_KEY && waiting.stop==j.to_i32() && waiting.pose.fade==0
+        assert truck_visit(b,b.leave[j]-1).stop==waiting.stop
+        let v=truck_visit(b,b.leave[j]+1000)
+        assert v.ticket==TRUCK_KEY && v.stop== -1 && v.pose.fade==256
+        assert truck_visit(b,b.leave[j]).pose.fade==0
+        assert truck_visit(b,b.leave[j]+truck_span(j)-1).pose.fade==0
+        assert truck_visit(b,b.leave[j]+1000).pose.p.x==v.pose.p.x
+    }
+    assert truck_visit(b,1799170317577i64).ticket==0
+    assert truck_visit(b,b.leave[0]+86400000).ticket==0
+}
+
+test "Fresh stays on the continuous local path and holds before both crossings" {
+    assert truck_pose(-1).fade==0 && truck_pose(177577).fade==0
+    let prev=truck_pose(0).p
+    for j in 0i32..1776 {
+        let p=truck_pose(j*100).p
+        assert std.f64.abs(p.dx*p.dx+p.dy*p.dy-1.0)<0.00001
+        assert !home_outer(p) && !p.under && !p.freeway
+        let d=gate_metres(MapPin{x:p.x,y:p.y},MapPin{x:prev.x,y:prev.y})
+        assert gate_sq(d)<0.52
+        prev=p
+    }
+    for start in [16285i32,145189] {
+        let a=truck_pose(start)
+        let z=truck_pose(start+1499)
+        assert a.p.x==z.p.x && a.p.y==z.p.y && a.brake>0 && z.fade==256
+        assert a.p.dx==z.p.dx && a.p.dy==z.p.dy
+        assert truck_pose(start-700).p.x!=a.p.x && truck_pose(start+2200).p.x!=a.p.x
+    }
+    for j in TRUCK_BREAKS {assert TRUCK_PATH[j].3==0}
+    for j in 0u64..TRUCK_PATH.len()-1 {
+        let a=TRUCK_PATH[j]
+        let b=TRUCK_PATH[j+1]
+        assert a.0<b.0
+        assert (a.1==b.1 && a.2==b.2)==(a.3+b.3==0)
+    }
+}
+
+priv fn truck_fixture(e:f64,n:f64,cross:bool)->RoadPoint {
+    let a=gate_pixels(e,n)
+    let d=if cross {gate_pixels(0.0,1.0)} else {gate_pixels(1.0,0.0)}
+    let len=std.f64.sqrt(gate_sq(d))
+    RoadPoint{x:a.x,y:a.y,dx:d.x/len,dy:d.y/len}
+}
+
+test "Fresh rejects occupied and crossing paths without claiming parallel lanes" {
+    let p=truck_fixture(0.0,0.0,false)
+    assert truck_close(p,truck_fixture(7.9,0.0,false))
+    assert !truck_close(p,truck_fixture(9.0,0.0,false))
+    assert truck_close(p,truck_fixture(2.0,4.0,true))
+    assert !truck_close(p,truck_fixture(0.0,3.1,false))
+    let oncoming=truck_fixture(5.0,0.0,false)
+    oncoming.dx= -oncoming.dx
+    oncoming.dy= -oncoming.dy
+    assert truck_close(p,oncoming)
+    let b=truck_empty_road()
+    let ms=b.leave[0]+4000
+    let cars=Vec.with_capacity<HomeVehicle>(2)
+    let box=home_bounds(valley_pan(7226,1414))
+    cars.push(HomeVehicle{pose:truck_visit(b,ms).pose,car:SouthCar{ticket:67}})
+    assert !truck_collect(mut cars,b,box,ms)
+    assert cars.len()==1 && cars[0].car.ticket==67
+    cars.truncate(0)
+    assert !truck_collect(mut cars,b,MapBox{},ms)
+    assert !truck_collect(mut cars,b,box,b.counter)
+    assert truck_collect(mut cars,b,box,ms)
+    assert !truck_collect(mut cars,b,box,ms+10000) && cars.len()==1
+}
+
+test "Fresh pickup moves between two native daylight samples with the same toolbox" {
+    let b=truck_empty_road()
+    let pan=valley_pan(7226,1414)
+    let cars=Vec.with_capacity<HomeVehicle>(1)
+    let base=0x353940u32
+    let out=Vec.filled(1280*832,base)
+    let first=0u64
+    for delta in [3000i64,10000] {
+        cars.truncate(0)
+        assert truck_collect(mut cars,b,home_bounds(pan),b.leave[0]+delta)
+        let car=cars[0].car
+        let pose=cars[0].pose
+        assert car.ticket==TRUCK_KEY && car.paint==5176 && car.beacon==0
+        let model=surface_profile(car)
+        assert model.kind==.Pickup && model.trim==.Toolbox
+        let x=std.f64.round(pose.p.x-0.5*pan.x.to_f64()).to_i32()
+        let y=std.f64.round(pose.p.y-0.5*pan.y.to_f64()).to_i32()
+        let pixel=(1280*y+x).to_u64()
+        if delta==3000 {assert x==762 && y==411} else {assert x==768 && y==406}
+        assert out[pixel]==base && pixel!=first
+        assert south_auto(mut out,pan,pose.p,car,244,pose.fade)
+        assert out[pixel]!=base
+        first=pixel
+    }
+}

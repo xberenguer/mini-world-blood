@@ -1,0 +1,194 @@
+namespace projector
+
+// A glimpse of one changing stall on the internal drive. Never insert a
+// public trip or move an occupied bay. See lotdrives.md for registration.
+@derive(Copy,Eq)
+struct LotVisit {
+    power:i32=0,begin:i64=0,span:i32=0,pos:i32=0
+    inbound:bool=false,rank:i32= -1,number:i32= -1
+}
+
+// Invert the two parish preference groups as well as the ordinary runs.
+// Refuse to animate if the underlying roster has changed.
+fn lot_number(site:i32,rank:i32)->i32 {
+    if site!=1 && site!=2 && site!=6 {return -1}
+    let n=STALL_COUNT[(site-1).to_u64()]
+    if rank<0 || rank>=n {return -1}
+    let number=0i32
+    if site==6 {
+        if rank<46 {
+            let i=rank*19%46
+            number=if i<39 {137+i} else {i}
+        } else {
+            let i=(rank-46)*70%219
+            number=i+if i<39 {0i32} else if i<130 {7} else {46}
+        }
+    } else {
+        let inv=if site==1 {47i32} else {97}
+        number=(rank+2*n-site*31-3)*inv%n
+    }
+    if number<0 || number>=n || stall_rank(site,number)!=rank {return -1}
+    number
+}
+
+// The adjacent windows are all on the same local day, outside DST folds.
+priv fn lot_sample(site:i32,t:VegasTime,now:i64,ms:i32,target:i32)->i32 {
+    let d=t
+    d.hour=target/3600000
+    d.minute=target/60000%60
+    d.second=target/1000%60
+    let at=now+(target-ms).to_i64()
+    if site==6 {return john_load(greek_activity(at,d),d)}
+    earl_load(site,at,d)
+}
+
+fn lot_visit(site:i32,now:i64,t:VegasTime)->LotVisit {
+    if (site!=6 && site!=2 && site!=1) || t.hour<6 || t.hour>20 ||
+        t.year<2026 || t.year>2027 || now<1200000 {return LotVisit{}}
+    let ms=minute_ms(t,now).to_i32()
+    let shift=site*3127
+    let stride=if site==1 {79000i32} else {23000}
+    let tick=(ms+shift)/stride
+    let start=tick*stride-shift
+    let seed=grain(t.year*10000+t.month*100+t.day,tick+site*5000)
+    let delay=if site==1 {26000i32+seed%15000} else {500+seed%2000}
+    let age=ms-start-delay
+    let span=if site==1 {7200i32+seed/31%1101} else {17400i32+seed/31%1651}
+    if age<=0 || age>=span {return LotVisit{}}
+    if site==6 {
+        let day=greek_day(t)
+        if day.festival_open>=0 || day.liturgy<0 ||
+            start<(day.liturgy-25)*60000 || start>(day.liturgy+130)*60000 {return LotVisit{}}
+    }
+    let a=lot_sample(site,t,now,ms,start)
+    let b=lot_sample(site,t,now,ms,start+stride)
+    let prior=lot_sample(site,t,now,ms,start-stride)
+    let later=lot_sample(site,t,now,ms,start+2*stride)
+    // One adjacent transition only. A fractional fill also owns its bay.
+    let inbound=prior<=a && a<=b && stall_capacity(site,later)>stall_capacity(site,b)
+    let outbound=later<=b && b<=a && stall_capacity(site,prior)>stall_capacity(site,a)
+    if inbound==outbound {return LotVisit{}}
+    let rank=stall_capacity(site,if inbound {later} else {prior})-1
+    // Leave a full extra unit of load between overlapping Mass waves.
+    let margin=if site==2 {1i32} else {0}
+    let busy=std.num.max(std.num.max(a,b)+margin,lot_sample(site,t,now,ms,ms))
+    if rank*256<busy*STALL_COUNT[(site-1).to_u64()] {return LotVisit{}}
+    let number=lot_number(site,rank)
+    // Only the first four runs are actually on the school's loop.
+    if number<0 || (site==1 && number>=24) {return LotVisit{}}
+    let ramp=if site==1 {1250i32} else {1900}
+    LotVisit{power:lamp_fade(std.num.min(age,span-age),ramp),begin:now-age.to_i64(),
+        span:span,pos:age*10000/span,inbound:inbound,rank:rank,number:number}
+}
+
+// Native half-samples times 256, at the stall roof registration. Sample
+// each body point on the same arc, even through the bend in the Earl exit.
+priv fn lot_segment(x:i32,y:i32,u:i32,v:i32,i:i32,n:i32)->(i32,i32) {
+    (x+(u-x)*i/n,y+(v-y)*i/n)
+}
+fn lot_pin(site:i32,inbound:bool,pos:i32)->(i32,i32) {
+    let q=std.num.clamp(pos,0,10000)
+    if site==1 {
+        if inbound {
+            if q<4475 {return lot_segment( -128049,1018383, -128951,1017801,q,4475)}
+            return lot_segment( -128951,1017801, -130062,1017080,q-4475,5525)
+        }
+        if q<5373 {return lot_segment( -138527,1022683, -137958,1023725,q,5373)}
+        return lot_segment( -137958,1023725, -137007,1024419,q-5373,4627)
+    }
+    let d=if inbound {q} else {10000-q}
+    if site==6 {return lot_segment(43366,995580,51436,1001348,d,10000)}
+    if site!=2 {return (0,0)}
+    if d<418 {return lot_segment( -105183,976131, -105522,976358,d,418)}
+    if d<3859 {return lot_segment( -105522,976358, -108298,978234,d-418,3441)}
+    if d<7028 {return lot_segment( -108298,978234, -110807,979997,d-3859,3169)}
+    lot_segment( -110807,979997, -113161,981649,d-7028,2972)
+}
+
+// Caller checked the VLF1 edition. Reserve the WHOLE retained booking,
+// before hourly attendance and closures, including both period boundaries.
+priv fn lot_lane_free(data:[u8],table:[u8],at:u64,lane:u64,start:i64,stop:i64)->bool {
+    if flow_word(data,at+28)!=lane || data[at+23]!=1 || flow_word(data,at+36)!=3 {return false}
+    let n=data[at+22].to_i64()
+    let base=ROADGAP_SCHEDULE+12*flow_word(data,at+24)
+    let offset=rim_word(data,at+32).to_i64()
+    if n<1 || n>4 || base+12*n.to_u64()>data.len() || offset<0 || offset>=FLOW_PERIOD {return false}
+    let cycle=(start-offset)/FLOW_PERIOD
+    let ppm=demand_limit(table,lane)
+    if ppm<0 || ppm>1000000 {return false}
+    for j in 0i64..n {
+        let pos=base+12*j.to_u64()
+        let first=flow_word(data,pos).to_i64()
+        let total=flow_word(data,pos+4).to_i64()
+        if first>=FLOW_PERIOD || total<=0 || total>FLOW_PERIOD || flow_word(data,pos+8)!=0 {return false}
+        for delta in [ -1i64,0,1] {
+            let turn=cycle+delta
+            let entry=turn*FLOW_PERIOD+offset+first
+            if entry<stop && entry+total>start && demand_retained(turn*n+j,lane.to_i64(),ppm) {return false}
+        }
+    }
+    true
+}
+
+fn lot_clear(site:i32,v:LotVisit,data:[u8],table:[u8])->bool {
+    if v.power<=0 || v.span<=0 || v.span>=23000 || v.begin<1200000 || v.begin>2000000000000 {return false}
+    if site==6 {return true}
+    if !roadgap_edition(data) || table.len()!=DEMAND_BYTES {return false}
+    let start=v.begin-1500
+    let stop=v.begin+v.span.to_i64()+1500
+    if site==1 {
+        for pair in [(4992984u64,78148u64),(4993024,78149),(4993104,78151)] {
+            if !lot_lane_free(data,table,pair.0,pair.1,start,stop) {return false}
+        }
+    } else if site==2 {
+        for pair in [(4992744u64,78142u64),(4992864,78145),(4992904,78146),
+                (7135544,124273),(7135584,124274),(7135744,124278),(7135784,124279),(7135904,124282)] {
+            if !lot_lane_free(data,table,pair.0,pair.1,start,stop) {return false}
+        }
+    } else {return false}
+    true
+}
+
+fn lot_floor(x:i32)->i32 {if x<0 {(x-255)/256} else {x/256}}
+
+fn lot_drives(mut pix:[u32],mut keys:[u64],mut tiles:u64,p:Pan,t:VegasTime,
+        clock:DistrictClock,level:i32,join:MotionJoin,parish:JohnSite,shade:[u8],flow:[u8],demand:[u8]) {
+    if !p.valley || p.road_backdrop || pix.len()!=2560*1664 || keys.len()<512*238 ||
+        join.held || join.weight!=0 || clock.phase!=clock.now || (!earl_visible(p) && !john_visible(p)) {return}
+    let sky=sky_bands(level)
+    for site in [6i32,2,1] {
+        if site==6 {
+            if !john_visible(p) || parish.mask.len()!=(JOHN_W*JOHN_H).to_u64() {continue}
+        } else if !earl_visible(p) {continue}
+        let v=lot_visit(site,clock.now,t)
+        if !lot_clear(site,v,flow,demand) {continue}
+        let base=car_roof(grain(8091+site,v.number+73)%10000,256)
+        let step=if site==1 {1190i32} else {300}
+        for part in [ -1i32,1,0] {
+            let pin=lot_pin(site,v.inbound,v.pos+part*step)
+            let x=lot_floor(pin.0)
+            let y=lot_floor(pin.1)
+            let fx=pin.0-x*256
+            let fy=pin.1-y*256
+            let strength=if part==0 {224i32} else {176}
+            for j in 0i32..4 {
+                let u=x+j%2
+                let w=y+j/2
+                let dx=if u==x {256-fx} else {fx}
+                let dy=if w==y {256-fy} else {fy}
+                let alpha=(dx*dy*strength/256*v.power+32768)/65536
+                if alpha<=0 {continue}
+                let day=base
+                if site==6 {
+                    if john_screen(parish,u,w)!=.Lot {continue}
+                    if shade.len()==(JOHN_W*JOHN_H).to_u64() {
+                        day=site_shade_day(base,shade[((w-JOHN_Y)*JOHN_W+u-JOHN_X).to_u64()])
+                    }
+                }
+                let body=sun_pixel(day,twilight(base,0x10131a,25),sky)
+                let color=if part==0 {body} else {ink_tone(body,if part>0 {88u32} else {194})}
+                hotel_dot(mut pix,mut keys,mut tiles,u-p.x,w-p.y,color,alpha.to_u32())
+            }
+        }
+    }
+}

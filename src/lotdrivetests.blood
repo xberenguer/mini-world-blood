@@ -1,0 +1,88 @@
+namespace projector
+
+test "Lot drives invert current parking priorities including both St John groups" {
+    for site in [1i32,2,6] {
+        let n=STALL_COUNT[(site-1).to_u64()]
+        for i in 0i32..n {assert lot_number(site,stall_rank(site,i))==i}
+        assert lot_number(site,n)== -1 && lot_number(site, -1)== -1
+    }
+    assert lot_number(0,1)== -1 && lot_number(4,0)== -1
+    assert lot_floor( -257)== -2 && lot_floor( -256)== -1 && lot_floor( -1)== -1
+}
+
+priv fn lot_witness(site:i32,now:i64,number:i32,inbound:bool) {
+    let v=lot_visit(site,now,vegas_date(now))
+    assert v.power==256 && v.number==number && v.inbound==inbound
+    assert v==lot_visit(site,now,vegas_date(now))
+    assert lot_visit(site,v.begin,vegas_date(v.begin)).power==0
+    let end=v.begin+v.span.to_i64()
+    assert lot_visit(site,end,vegas_date(end)).power==0
+    assert lot_clear(site,v,[],[])==(site==6)
+    let prior= -1i32
+    for j in 1i64..100 {
+        let ms=v.begin+j*v.span.to_i64()/100
+        let t=vegas_date(ms)
+        let visit=lot_visit(site,ms,t)
+        assert visit.begin==v.begin && visit.number==number && visit.pos>prior
+        prior=visit.pos
+        let load=if site==6 {john_load(greek_activity(ms,t),t)} else {earl_load(site,ms,t)}
+        assert load*STALL_COUNT[(site-1).to_u64()]<=256*v.rank
+    }
+}
+
+test "Lot drives select a vacant rank before arrival or after departure" {
+    lot_witness(6,1798998612233,85,true)
+    lot_witness(6,1799005580679,103,false)
+    lot_witness(2,1798996830377,79,true)
+    lot_witness(2,1799000969795,45,false)
+    lot_witness(1,1799166683234,19,true)
+    lot_witness(1,1799192285563,0,false)
+    for ms in [1798999500000i64,1790449200000,1799516700000,1790555400000] {
+        assert lot_visit(6,ms,vegas_date(ms)).power==0
+    }
+    assert lot_visit(1,1798998612233,vegas_date(1798998612233)).power==0
+    assert lot_visit(3,1798998612233,vegas_date(1798998612233)).power==0
+}
+
+priv fn lot_test_index(x:i32,y:i32)->u64 {
+    assert x>= -768 && x<384 && y>=3690 && y<4100
+    ((y-3690)*1152+x+768).to_u64()
+}
+
+test "Lot drives keep the entire swept sample footprint off every parked body" {
+    let swept=Vec.filled(1152*410,0u8)
+    for site in [6i32,2,1] {
+        for inward in [false,true] {
+            for pos in 0i32..=10000 {
+                let pt=lot_pin(site,inward,pos)
+                let x=lot_floor(pt.0)
+                let y=lot_floor(pt.1)
+                for i in 0i32..4 {
+                    swept[lot_test_index(x+i%2,y+i/2)]=1
+                }
+            }
+        }
+    }
+    for site in 1i32..=6 {
+        let s=site.to_u64()
+        for r in STALL_HEAD[s-1].to_u64()..STALL_HEAD[s].to_u64() {
+            let n=STALL_RUNS[r*9+5]
+            if n<=0 {continue}
+            for i in 0i32..n {
+                let b=stall_at(site,r,i)
+                for d in [ -1i32,0,1] {
+                    if (d<0 && !b.near) || (d>0 && !b.far) {continue}
+                    let x=b.x+if b.axis==2 {0i32} else {d}
+                    let y=b.y+if b.axis==2 {d} else {d*b.axis}
+                    assert swept[lot_test_index(x,y)]==0
+                }
+                if site==6 {
+                    for d in [ -1i32,1] {
+                        assert swept[lot_test_index(b.x+d,b.y)]==0
+                        assert swept[lot_test_index(b.x,b.y+d)]==0
+                    }
+                }
+            }
+        }
+    }
+}

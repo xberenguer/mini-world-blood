@@ -1,0 +1,109 @@
+namespace projector
+
+// Original 14316167 v11 knots in local parish metres, north to south.
+priv fn elcamino_test_axis(n:f64)->f64 {
+    let knots=[(-105.80f64,88.74f64),(-105.60,35.46),(-105.59,29.69),
+        (-107.29,-12.96),(-107.82,-25.39),(-108.08,-59.41),(-108.67,-92.59)]
+    for j in 1u64..7 {
+        let a=knots[j-1]
+        let b=knots[j]
+        if n>=b.1 {return a.0+(b.0-a.0)*(n-a.1)/(b.1-a.1)}
+    }
+    0.0
+}
+
+test "El Camino Sunday curbs clear both travel lanes, four openings and the parish mask" {
+    let .Some(site)=john_model(JOHN_STAMP) else {assert false;return}
+    let origin=john_origin()
+    for i in 0i32..24 {
+        let b=elcamino_bay(i)
+        let pin=site_base(origin,b.x,b.y)
+        assert b.axis==1 && b.near && b.far && !b.covered
+        for j in 0i32..i {
+            let other=elcamino_bay(j)
+            let q=site_base(origin,other.x,other.y)
+            assert john_sq(pin.x-q.x,pin.y-q.y)>7.5*7.5
+        }
+        for d in -1i32..=1 {
+            let x=b.x+d
+            let y=b.y+d
+            let q=site_base(origin,x,y)
+            assert !john_boundary(q.x,q.y) && john_screen(site,x,y)==.Open
+            let offset=q.x-elcamino_test_axis(q.y)
+            let gap=if i%2==0 { -offset} else {offset}
+            assert gap>4.0 && gap<6.6
+            assert q.y> -79.0 && q.y<78.0
+            for axis in [35.46f64,29.69,-12.96,-37.70] {assert std.f64.abs(q.y-axis)>9.5}
+        }
+    }
+}
+
+test "El Camino Sunday curbs fill both sides gradually and stay separate from lot demand" {
+    for load in 0i32..=256 {
+        let west=0i32
+        let east=0i32
+        for i in 0i32..24 {
+            let alpha=elcamino_fill(i,load)
+            assert alpha>=elcamino_fill(i,load-1) && alpha<=256
+            if i%2==0 {west+=alpha} else {east+=alpha}
+        }
+        assert west+east==24*load
+        assert std.i32.abs(west-east)<=256
+    }
+    for i in 0i32..24 {
+        assert elcamino_fill(i, -1)==0 && elcamino_fill(i,257)==256
+    }
+}
+
+test "El Camino Sunday curbs keep the same marks across odd pans and all four edges" {
+    let bg=0xff00ffu32
+    let pix=Vec.filled(2560*1664,bg)
+    let keys=Vec.filled(patch_cells(),1u64)
+    let tiles=0u64
+    let ref=Vec.filled(86*66,bg)
+    elcamino_curb(mut pix,mut keys,mut tiles,valley_pan( -1052,3036),65536,0)
+    assert tiles==0
+    let counts=[168i32,168,105,63,112,56,168]
+    for j in 0i32..7 {
+        let p=match j {
+            1=>valley_pan( -1051,3035),2=>valley_pan(160,3036),3=>west_pan( -2400,3036),
+            4=>valley_pan( -1052,3900),5=>valley_pan( -1052,2236),_=>valley_pan( -1052,3036)
+        }
+        for k in mut keys {k=1}
+        clear_damage(mut keys)
+        tiles=0
+        elcamino_curb(mut pix,mut keys,mut tiles,p,65536,256)
+        let count=0i32
+        for k in 0u64..ref.len() {
+            let x=129+(k%86).to_i32()-p.x
+            let y=3877+(k/86).to_i32()-p.y
+            if x<0 || x>=2560 || y<0 || y>=1664 {continue}
+            let at=(y*2560+x).to_u64()
+            if j==0 {ref[k]=pix[at]}
+            assert pix[at]==ref[k]
+            if pix[at]==bg {continue}
+            count+=1
+            let col=x/5
+            let row=(y+1)/7
+            assert keys[(row*512+col).to_u64()]==0
+            assert damaged(keys,(row/17*16+col/32).to_u64())
+            if j!=6 {pix[at]=bg}
+        }
+        assert count==counts[j.to_u64()]
+    }
+    ascii_finish(mut pix,keys)
+    assert ascii_frame(pix)
+}
+
+test "Ordinary Sunday worship fills the lot and both El Camino curbs independently" {
+    let now=1798999500000i64
+    let t=vegas_date(now)
+    let a=greek_activity(now,t)
+    assert stall_capacity(6,john_load(a,t))==238
+    assert john_overflow(a,t)==256
+    assert john_overflow(a,vegas_date(1799172000000))==0
+    for moment in [1798994700000i64,1799006700000] {
+        let d=vegas_date(moment)
+        assert john_overflow(greek_activity(moment,d),d)==0
+    }
+}

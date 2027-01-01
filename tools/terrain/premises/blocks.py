@@ -90,6 +90,8 @@ SECTIONS = (
     "yardlinks",
     "gridyards",
     "interchanges",
+    "mojave",
+    "diamondgrass",
 )
 
 
@@ -151,7 +153,7 @@ def prior(source):
     return layer
 
 
-def bake(source, inputs, output, selected):
+def bake(source, inputs, output, selected, *, all_gridyards=False):
     if source.resolve() == output.resolve():
         raise ValueError("Build in a separate directory")
     if len(set(selected)) != len(selected) or not set(selected) <= set(SECTIONS):
@@ -191,9 +193,14 @@ def bake(source, inputs, output, selected):
             # their caster grid from their geographic location.
             layer.relief = (west, relief)
         before = [len(parts) for parts in layer.parts]
-        report = importlib.import_module("." + name, __package__).add(
-            layer, survey, inputs / name
-        )
+        section = importlib.import_module("." + name, __package__)
+        root = inputs / name
+        if name == "gridyards" and all_gridyards:
+            report = section.add(
+                layer, survey, root, names=list(section.eligible(root))
+            )
+        else:
+            report = section.add(layer, survey, root)
         if name == "prologis":
             from .prologis import jewel_clearance
 
@@ -243,11 +250,22 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for arg in ("source", "inputs", "output"):
         p.add_argument(arg, type=Path)
+    p.add_argument(
+        "--all-gridyards",
+        action="store_true",
+        help="Process every eligible neighborhood panel in the gridyards section",
+    )
     p.add_argument("--regions", choices=SECTIONS, nargs="+", default=SECTIONS)
     args = p.parse_args()
     print(
         json.dumps(
-            bake(args.source, args.inputs, args.output, args.regions),
+            bake(
+                args.source,
+                args.inputs,
+                args.output,
+                args.regions,
+                all_gridyards=args.all_gridyards,
+            ),
             indent=2,
             default=int,
         )
