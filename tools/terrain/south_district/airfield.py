@@ -193,6 +193,17 @@ def ramp_detail(grid, out, field, air):
     # New concrete, mid grey slab, scuffed apron, older repairs.
     kind[valid] = APRON
     plan[valid] = np.searchsorted([179, 197, 213], local[valid]) + 7
+    # The 2025 east cargo slab replaces the 2024 surface on both sides
+    # of the middle/delta join. Its east edge here stops about 16 m west
+    # of taxiway 480523516. See docs/LAS-EAST-SLAB.md.
+    cargo = grid.ways.get(183291238)
+    if cargo is not None and cargo[0].get("aeroway") == "apron":
+        extension = (east >= 4310) & (east < 4338 - 0.019 * (north + 198))
+        slab = grid.inside & air & (north >= -525) & (north < -198)
+        slab &= (grid.mask([cargo[1]]) | extension) & (ramp | (kind == ISLAND))
+        ramp |= slab
+        kind[slab] = APRON
+        plan[slab] = 9
     # Use normal to the slab courses in the terminal arms. Freeze the
     # reference axes, not the color of the aerial image.
     apron = ramp & (kind == APRON)
@@ -218,8 +229,3 @@ def ramp_detail(grid, out, field, air):
         hit = apron & worn
         detail[hit] += 1
         detail[hit & valid & (local < 198)] += 1
-    # Equipment aisles and the moving pavement at T3. Let the native
-    # registration own vehicles, bridge ends and the lit apron.
-    deck = apron & (east > 3360) & (east < 4140) & (north < 55) & (north > -135)
-    band = north - 0.019 * (east - 3396)
-    detail[deck & (band > -53) & (band < -44)] += 4

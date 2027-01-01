@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import airfield, approach, dewey, grounds, recent, roofs, rvpark
+from . import airfield, approach, dewey, grounds, recent, reno, roofs, rvpark
 from .grid import AIRFIELD, BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
@@ -58,6 +58,8 @@ def panel(root, block, names, ways, stats):
         if name == "silver":
             recent.veil(grid, base, field)
             rvpark.apply(grid, base, field)
+        if name in ("hangar", "corridor"):
+            reno.extend(grid, base, field, grounds.controls(grid)[0])
         grid.data[grid.inside] = base[grid.inside]
         print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
         del grid, field, raised, footprints, base, take
@@ -98,7 +100,7 @@ def survey(root, destination):
         silver[..., 0].ravel(), minlength=256
     )
     distinct = len({v["key"] for v in stats})
-    print("buildings", distinct, "kinds", counts[:67])
+    print("buildings", distinct, "kinds", counts[:72])
     if distinct < 2000 or sum(v["sheet"] == "las" for v in stats) < 680:
         raise ValueError("Incomplete building fit")
     for c, m in [
@@ -108,16 +110,17 @@ def survey(root, destination):
         (roofs.BAY, 0),
         (roofs.W, 0),
         (roofs.BERKLEY, 0),
+        (roofs.HYATT, 1),
     ]:
-        block = silver if c in (roofs.STORE, roofs.BERKLEY) else bay
+        block = silver if c in (roofs.STORE, roofs.BERKLEY, roofs.HYATT) else bay
         count = np.count_nonzero((block[..., 0] == c) & (block[..., 2] == m))
         print("material", c, m, count)
         if count < 50:
             raise ValueError("Missing landmark material")
     # The Element basin introduces kind 6 in this edition. Tallies are
     # validation floors, never substitutes for the individual plan masks.
-    missing = [k for k in range(1, 67) if counts[k] < 8]
-    if missing or np.any(counts[67:]):
+    missing = [k for k in range(1, 72) if k != 67 and counts[k] < 8]
+    if missing or counts[67] or np.any(counts[72:]):
         raise ValueError(f"Incorrect district materials, missing {missing}")
     for k, minimum in {
         41: 20000,
@@ -136,6 +139,10 @@ def survey(root, destination):
         64: 950,
         65: 2200,
         66: 5400,
+        68: 2300,
+        69: 3000,
+        70: 240,
+        71: 190,
     }.items():
         if counts[k] < minimum:
             raise ValueError(f"District family {k} truncated to {counts[k]}")

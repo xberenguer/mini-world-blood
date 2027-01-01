@@ -1,0 +1,183 @@
+namespace projector
+
+// Test the complete map_parking footprint in CNP1 half-samples. The
+// one-tap margin includes every other quarter of each touched pixel.
+// Reject touching fragments and crowns, also across lane and tile seams.
+// Save only addresses of bits that were set in the registered input.
+priv fn district_parking_triplet(cover:[u8],x:i32,y:i32,mut bits:[u32])->bool {
+    let count=0i32
+    for row in (y-1)/16..=(y+2)/16 {
+        for col in (x-1)/32..=(x+3)/32 {
+            let index=64u64+4*(row*CANOPY_COLS+col).to_u64()
+            let start=std.bytes.load_u32_le(cover,index).to_u64()
+            let stop=std.bytes.load_u32_le(cover,index+4).to_u64()
+            for j in start..stop {
+                let at=CANOPY_START+2*j
+                let code=cover[at+1].to_i32()
+                let dy=row*16+(code>>4)-y
+                if dy< -1 || dy>2 {continue}
+                let lane=col*32+8*((code>>2)&3)-x
+                for bit in std.num.max(0,-1-lane)..std.num.min(8,4-lane) {
+                    if (cover[at]&(1u8<<bit.to_u8()))==0 {continue}
+                    let dx=lane+bit
+                    if (code&3)!=0 || dx<0 || dx>2 || dy!=dx/2 {return false}
+                    bits[dx.to_u64()]=8*at.to_u32()+bit.to_u32()
+                    count+=1
+                }
+            }
+        }
+    }
+    // canopy_valid guarantees distinct half-samples.
+    count==3
+}
+
+// Recompute the four plain LOT 6 quarters only under a complete brush.
+// A different projected colour (including an earlier pass) vetoes it.
+priv fn district_parking_plain(x:i32,y:i32)->u32 {
+    let r=0u32
+    let g=0u32
+    let b=0u32
+    for i in 0i32..4 {
+        let rgb=district_ground(1,6,0,2*x+i%2,2*y+i/2,0).day
+        r+=(rgb>>16)&255
+        g+=(rgb>>8)&255
+        b+=rgb&255
+    }
+    district_mean(r,g,b,4)
+}
+
+priv fn district_parking_clear(b:DistrictBlock,plan:[u8],sun:[u8],x:i32,y:i32)->bool {
+    let k=(y*b.w+x).to_u64()
+    let a=b.x+x
+    let c=b.y+y
+    if b.day[k]>>24!=4 || b.night[k]>>24!=4 || b.face[k]!=0 ||
+            (sun[district_sun_index(a,c)+1]&district_sun_bit(a,c))==0 {return false}
+    let stride=8*b.w.to_u64()
+    let base=2*stride*y.to_u64()+8*x.to_u64()
+    for offset in [0u64,4,stride,stride+4] {
+        // kind 1, rise 0, plan 6, detail 0. Even one aisle tap vetoes.
+        if std.bytes.load_u32_le(plan,base+offset)!=0x00060001 {return false}
+    }
+    b.day[k]==district_parking_plain(a,c)
+}
+
+// The neutral plate already averages its four quarters. Blend each
+// distinct source pixel exactly once, after checking the whole brush.
+priv fn district_parking_paint(mut b:DistrictBlock,plan:[u8],sun:[u8],
+        light:[u32],valley:[u8],u:i32,v:i32)->bool {
+    if u<0 || v<0 || u+2>=2*b.w || v+1>=2*b.h {return false}
+    let first=b.y+v/2
+    let last=b.y+(v+1)/2
+    // The projection collar occurs in both blocks. Neither owns a brush
+    // there. Leave the independent SilverSite projection alone as well.
+    if first<DISTRICT_Y+DISTRICT_H && last>=VILLAGE_Y {return false}
+    if b.lodge && 2*b.x+u+2>=SILVER_X && 2*b.x+u<SILVER_X+SILVER_W &&
+            2*b.y+v+1>=SILVER_Y && 2*b.y+v<SILVER_Y+SILVER_H {return false}
+    let keys=[0u64;3]
+    let paint=[0u32;3]
+    for i in 0i32..3 {
+        let x=(u+i)/2
+        let y=(v+i/2)/2
+        let k=(y*b.w+x).to_u64()
+        let n=i.to_u64()
+        keys[n]=k
+        if n>0 && k==keys[n-1] {continue}
+        if !district_parking_clear(b,plan,sun,x,y) {return false}
+        let a=b.x+x
+        let c=b.y+y
+        let old=if c<MAP_H && a<MAP_RIGHT {light[(c*MAP_W+a-MAP_LEFT).to_u64()]}
+            else {std.bytes.load_u32_le(valley,32+3*site_offset(a,c,1))}
+        paint[n]=0x04000000|twilight(old,b.day[k],160)
+    }
+    for i in 0u64..3 {
+        if paint[i]!=0 {b.day[keys[i]]=paint[i]}
+    }
+    true
+}
+
+// Leave the timed resort roster its full row even during an empty
+// interval. Use the same three-sample margin as resort_parking, with
+// one more on the low side for the far end of the candidate brush.
+priv fn district_parking_reserved(rows:[ResortRow],x:i32,y:i32)->bool {
+    for r in rows {
+        let a=resort_pin(r,0)
+        let z=resort_pin(r,r.count-1)
+        if x>=std.f64.min(a.x,z.x).to_i32()-4 && x<=std.f64.max(a.x,z.x).to_i32()+3 &&
+                y>=std.f64.min(a.y,z.y).to_i32()-4 && y<=std.f64.max(a.y,z.y).to_i32()+3 {return true}
+    }
+    false
+}
+
+priv fn district_parking_block(mut b:DistrictBlock,plan:[u8],sun:[u8],light:[u32],
+        valley:[u8],cover:[u8],mut keep:Vec<u32>) {
+    let left=2*(b.x+6243)
+    let top=2*(b.y+1664)
+    let rows=resort_rows()
+    for row in top/16..(top+2*b.h+15)/16 {
+        for col in left/32..(left+2*b.w+31)/32 {
+            let index=64u64+4*(row*CANOPY_COLS+col).to_u64()
+            let start=std.bytes.load_u32_le(cover,index).to_u64()
+            let stop=std.bytes.load_u32_le(cover,index+4).to_u64()
+            for j in start..stop {
+                let at=CANOPY_START+2*j
+                let code=cover[at+1].to_i32()
+                if (code&3)!=0 {continue}
+                let v=row*16+(code>>4)-top
+                if v<0 || v+1>=2*b.h {continue}
+                let lane=col*32+8*((code>>2)&3)-left
+                for bit in 0i32..8 {
+                    let u=lane+bit
+                    if u<0 || u+2>=2*b.w || (cover[at]&(1u8<<bit.to_u8()))==0 {continue}
+                    let p=4*(v*2*b.w+u).to_u64()
+                    if std.bytes.load_u32_le(plan,p)!=0x00060001 {continue}
+                    let bits=[0u32;3]
+                    if district_parking_triplet(cover,left+u,top+v,mut bits) &&
+                            !district_parking_reserved(rows,b.x+u/2,b.y+v/2) &&
+                            district_parking_paint(mut b,plan,sun,light,valley,u,v) {
+                        for key in bits {keep.push(key)}
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn district_parking_retain(mut cover:[u8],keep:[u32]) {
+    for key in keep {cover[(key/8).to_u64()]|=1u8<<(key%8).to_u8()}
+}
+
+priv fn district_parking_ready(b:DistrictBlock,x:i32,y:i32,w:i32,h:i32)->bool {
+    b.x==x && b.y==y && b.w==w && b.h==h && b.day.len()==(w*h).to_u64() &&
+        b.night.len()==b.day.len() && b.face.len()==b.day.len()
+}
+
+// Replaces district_canopy_install only at the end of south_district_load.
+// The loader has validated SDT1. Check the original CNP1 once, process
+// the two disjoint paint regions, then run the usual canopy cleanup.
+fn district_parking_install(mut map:South,raw:[u8]) {
+    if !map.solar.south_district || map.solar.canopy is .None || raw.len()!=DISTRICT_BYTES ||
+            std.bytes.load_u32_le(raw,12)!=DISTRICT_CRC || !strip_matched(map) || !valley_ready(map) ||
+            !district_parking_ready(map.bay_block,DISTRICT_X,DISTRICT_Y,DISTRICT_W,DISTRICT_H) ||
+            !district_parking_ready(map.silver_block,VILLAGE_X,VILLAGE_Y,VILLAGE_W,VILLAGE_H) {
+        district_canopy_install(mut map.solar,raw,map.bay_block,map.silver_block)
+        return
+    }
+    let .Some(sun)=map.solar.data else {return}
+    let .Some(v)=map.valley else {return}
+    if !canopy_registered(map.solar.canopy_edition,sun,557152606) {return}
+    let .Some(cover)=move map.solar.canopy else {map.solar.canopy=.None;return}
+    if canopy_valid(cover) {
+        let bay=raw[64..64+DISTRICT_BAY_BYTES]
+        let silver=raw[64+DISTRICT_BAY_BYTES..]
+        let keep=Vec.with_capacity<u32>(256)
+        district_parking_block(mut map.bay_block,bay,sun,map.light,v.bytes,cover,mut keep)
+        district_parking_block(mut map.silver_block,silver,sun,map.light,v.bytes,cover,mut keep)
+        let a=district_canopy_block(mut cover,map.bay_block,bay,sun)
+        let b=district_canopy_block(mut cover,map.silver_block,silver,sun)
+        if a+b>0 {
+            district_parking_retain(mut cover,keep)
+            map.solar.canopy_cache=CanopyCache{}
+        }
+    }
+    map.solar.canopy=.Some(move cover)
+}

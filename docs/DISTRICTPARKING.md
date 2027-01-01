@@ -1,0 +1,56 @@
+# Parked paint on exposed South District lots
+
+In [south_district_load](../src/district.blood), directly after
+`map.solar.south_district=true`, replace the call to
+`district_canopy_install` with this single call.
+
+```blood
+district_parking_install(mut map,raw)
+```
+
+Both projections and the checked SDT1 bytes must still be available.
+Run once before the view caches. The [helper](../src/districtparking.blood)
+borrows the two registered day sheets and writes each district block
+separately. It includes the original canopy cleanup. Calling that cleanup
+first would discard registration and the brush positions.
+
+## What survives
+
+* The [survey brush](../src/streetscape.blood) has three class 1 marks
+  at offsets (0,0), (1,0) and (2,1) in half-samples. Require all three
+  in the checked [CNP1](CANOPY.md) and reject any additional mark in the
+  enclosing rectangle plus one half-sample on every side.
+* Require four plain LOT quarters per touched source pixel, each with
+  zero rise, plan 6 and detail 0. A single aisle or mixed edge rejects
+  the whole brush. Require full day and night coverage, a grade receiver,
+  no face and the exact projected plain lot day color. Skip the shared
+  block collar, the active SilverSite rectangle and the padded bounds of
+  [timed resort rows](RESORTPARKING.md), including the Luxor frontage.
+* Blend 160/256 (62.5%) of the original neutral day RGB into the plain
+  lot once per distinct pixel. The plate stores a four-quarter average.
+  Separate vehicle RGB, occupancy and identities cannot be recovered.
+  Keep the night exposure and coverage unchanged. No new vehicle, lamp,
+  fixed shadow or frame pass is created.
+* Keep only the original three cast bits for an accepted brush through
+  the usual canopy cleanup. Sun direction and strength still come from
+  the shared renderer. The sparse list of bit addresses expires at
+  installation. Missing or mismatched companions leave the existing
+  fallback in control.
+
+## Review
+
+The [independent tests](../src/districtparkingtests.blood) use synthetic
+records and both source layouts. Check the two tile seams, shared-byte
+cleanup, fragmented and mixed marks, masked receivers, repeated taps,
+timed rows and fallback. Run the existing district canopy tests too.
+
+At `1782068400000`, compare the outlets at pan (4156,2690), field 64,
+near full-frame pixel (1127,961), then (4254,2898), field 128, near
+(1107,688). The candidate starts at world half-sample (5358,3587).
+Compare Town Square south at (2955,2305), field 64. Keep aisle and
+unmarked cells separate from brush cells in the comparison. Inspect
+the final ASCII through zoom changes, late sun and night. Check the
+Luxor frontage near source (1325,900) for a single timed parking layer.
+
+The registration is specific to Las Vegas. Other regions need their
+own matching neutral survey, brush evidence and ownership exclusions.

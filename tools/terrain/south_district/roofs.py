@@ -399,6 +399,24 @@ def buildings(grid, field, stats, reserved=()):
             h = nd.grey_closing(h, size=(3, 3))
         c = (field.red[box], field.green[box], field.blue[box])
         surf = materials(kind, h, c, edge, *grid.coords(box))
+        if kind == HYATT:
+            # The returns fall 4–6 m east of the registered way. Transfer
+            # the lateral profile onto its outline, retaining its grade and
+            # its junction with the existing arrival and circulation.
+            e, n = grid.coords(box)
+            along = -n - 298.0
+            across = e + 313.25 - 0.0396 * along
+            deck = (h >= 17.4) & (h <= 19.6) & cover
+            if np.count_nonzero(deck) < 180:
+                raise ValueError("Unresolved Hyatt roof")
+            h = np.clip(h, np.median(h[deck]) - 0.5, 20.5)
+            west = (across < 3.6) & (along >= 13) & (along < 33.5)
+            east = (across > 18.8) & (along >= 57) & (along < 77.5)
+            h[across < 1.8] = 20.5
+            h[along > 83.8] = 21.6
+            h[west] = 21.8 + 3.1 * (along[west] - 13) / 20.5
+            h[east] = 21.8 + 3.2 * (77.5 - along[east]) / 20.5
+            surf = np.where(west | east, 1, np.where(h > 19.5, 2, 0))
         # Reserve upper nibble for coarse distance to the outer parapet.
         face = axis | (np.minimum(15, np.rint(edge)).astype("i") << 4)
         rise = np.rint(h * 0.55).clip(1, 96).astype("u1")

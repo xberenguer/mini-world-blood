@@ -1,0 +1,111 @@
+namespace projector
+
+test "District parking follows one isolated brush across both CNP1 tile boundaries" {
+    // Local (5,3) is atlas (12511,3343). The spare bit in the first
+    // lane is a different, incomplete brush. Cleanup must still win there.
+    let b=DistrictBlock{x:10,y:6,w:7,h:5,day:Vec.filled(35,0u32),
+        night:Vec.filled(35,0x04232527u32),face:Vec.filled(35,0u8)}
+    for i in 0i32..35 {b.day[i.to_u64()]=district_parking_plain(10+i%7,6+i/7)}
+    let plan=[0u8;560]
+    for i in 0u64..140 {std.bytes.store_u32_le_slice(mut plan,4*i,0x00060001)}
+    let sun=Vec.filled(district_sun_index(16,10)+2,15u8)
+    let light=Vec.filled(9*3456,0xe5dbd1u32)
+    let cover=Vec.filled(CANOPY_START+6,0u8)
+    let index=64u64+4*(208*696+390)
+    std.bytes.store_u32_le_slice(mut cover,index+4,1)
+    std.bytes.store_u32_le_slice(mut cover,index+8,2)
+    std.bytes.store_u32_le_slice(mut cover,index+4*696,2)
+    std.bytes.store_u32_le_slice(mut cover,index+4*697,2)
+    std.bytes.store_u32_le_slice(mut cover,index+4*698,3)
+    let data=[144u8,252,1,240,2,0]
+    for j in 0u64..6 {cover[CANOPY_START+j]=data[j]}
+    let bits=[0u32;3]
+    assert district_parking_triplet(cover,12511,3343,mut bits)
+    cover[CANOPY_START+4]=0
+    assert !district_parking_triplet(cover,12511,3343,mut bits)
+    cover[CANOPY_START+4]=2
+    cover[CANOPY_START+5]=1
+    assert !district_parking_triplet(cover,12511,3343,mut bits)
+    cover[CANOPY_START+5]=0
+    cover[CANOPY_START+2]=3
+    assert !district_parking_triplet(cover,12511,3343,mut bits)
+    cover[CANOPY_START+2]=1
+    let keep=Vec.with_capacity<u32>(3)
+    district_parking_block(mut b,plan,sun,light,[],cover,mut keep)
+    assert keep.len()==3
+    assert district_canopy_block(mut cover,b,plan,sun)==4
+    district_parking_retain(mut cover,keep)
+    let want=[128u8,252,1,240,2,0]
+    for j in 0u64..6 {assert cover[CANOPY_START+j]==want[j]}
+    for i in 0i32..35 {
+        let k=i.to_u64()
+        let old=district_parking_plain(10+i%7,6+i/7)
+        if i==9 || i==10 || i==17 {
+            assert b.day[k]==(0x04000000|twilight(0xe5dbd1,old,160))
+        } else {assert b.day[k]==old}
+        assert b.night[k]==0x04232527 && b.face[k]==0
+    }
+}
+
+test "District parking vetoes the entire brush on a single bad quarter or closed receiver" {
+    // An even start puts two car taps into the first pixel. The last
+    // lands at the first of four quarters in the second pixel.
+    let a=district_parking_plain(MAP_RIGHT,NORTH_TOP)
+    let c=district_parking_plain(MAP_RIGHT+1,NORTH_TOP)
+    let b=DistrictBlock{x:MAP_RIGHT,y:NORTH_TOP,w:2,h:1,day:Vec.filled(2,a),
+        night:Vec.filled(2,0x04182023u32),face:Vec.filled(2,0u8)}
+    b.day[1]=c
+    let sun=Vec.filled(district_sun_index(b.x+1,b.y)+2,15u8)
+    let plan=[0u8;32]
+    for j in 0u64..8 {std.bytes.store_u32_le_slice(mut plan,4*j,0x00060001)}
+    let valley=[0u8;39]
+    std.bytes.store_u32_le_slice(mut valley,32,0x665544)
+    std.bytes.store_u32_le_slice(mut valley,35,0x99aabb)
+    for j in [8u64,12,24,28] {
+        for bad in [0x01060001u32,0x02060001,0x00010001,0x00060101,0x00060005,0] {
+            std.bytes.store_u32_le_slice(mut plan,j,bad)
+            assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+            assert b.day[0]==a && b.day[1]==c
+        }
+        std.bytes.store_u32_le_slice(mut plan,j,0x00060001)
+    }
+    let p=district_sun_index(b.x+1,b.y)+1
+    sun[p]&=255u8^district_sun_bit(b.x+1,b.y)
+    assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    sun[p]=15
+    b.face[1]=4
+    assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    b.face[1]=0
+    b.day[1]=c-0x01000000
+    assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    b.day[1]=c+1
+    assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    b.day[1]=c
+    assert b.day[0]==a && !district_parking_paint(mut b,plan,sun,[],valley,2,0)
+    assert district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    assert !district_parking_paint(mut b,plan,sun,[],valley,0,0)
+    assert b.day[0]==(0x04000000|twilight(0x665544,a,160))
+    assert b.day[1]==(0x04000000|twilight(0x99aabb,c,160))
+    assert b.night[0]==0x04182023 && b.night[1]==0x04182023
+}
+
+test "District parking leaves the timed Luxor frontage to the resort roster" {
+    let rows=resort_rows()
+    assert district_parking_reserved(rows,1325,900)
+    assert district_parking_reserved(rows,1327,902)
+    assert !district_parking_reserved(rows,2679,1793)
+}
+
+test "District parking skips the shared collar and preserves optional fallback" {
+    let b=DistrictBlock{x:VILLAGE_X,y:VILLAGE_Y,w:2,h:1}
+    assert !district_parking_paint(mut b,[],[],[],[],0,0)
+    let map=no_extension()
+    district_parking_install(mut map,[])
+    assert map.solar.canopy is .None
+    map.solar.south_district=true
+    map.solar.canopy=.Some(Vec.filled(1,73u8))
+    district_parking_install(mut map,[])
+    let .Some(cover)=map.solar.canopy else {assert false;return}
+    assert cover.len()==1 && cover[0]==73
+    assert map.bay_block.day.len()==0 && map.silver_block.day.len()==0
+}
