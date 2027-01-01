@@ -70,9 +70,9 @@ Both commands decode the media to RGBA. Large clips stream through a single temp
 
 ### Full-screen README
 
-Each still keeps all 512 columns and all 236 complete rows of the 2560 × 1664 display. The archive discards six pixels at either vertical edge to keep whole glyphs. The [Vegas cameras](tools/readme-shots.txt) use the ordinary closest zoom. The two loops use a rectangle from the same view. Their reduced-motion posters reproduce the screen above at the chosen instant. Only the bottom-right credit moves into the crop.
+Each still keeps all 512 columns and all 236 complete rows of the 2560 × 1664 display. The archive discards six pixels at either vertical edge to keep whole glyphs. The [Vegas cameras](tools/readme-shots.txt) use the ordinary closest zoom. Each loop uses a rectangle from the same view. Its reduced-motion poster reproduces the screen above at the chosen instant. Only the bottom-right credit moves into the crop.
 
-The January 1 captures come from the [desktop preview](https://github.com/xberenguer/mini-world-blood/tree/codex/silverton-bass-pro-20270101). The public survey uses dated OpenStreetMap, Overture, Microsoft, USDA NAIP, USGS 3DEP and Sentinel sources. No desktop artwork, local media, saved camera or live reports enter the captures. The public browser release can show an earlier survey. The [LA](tools/la-shots.txt), [Barcelona](tools/bcn-shots.txt), [drive](tools/drive-shots.txt) and [weather](tools/weather-shots.txt) lists also record the scale of each full screen.
+The January 1 captures come from the [desktop preview](https://github.com/xberenguer/mini-world-blood/tree/codex/silverton-bass-pro-20270101). The public survey uses dated OpenStreetMap, Overture, Microsoft, USDA NAIP, USGS 3DEP and Sentinel sources. No desktop artwork, local media, saved camera or live reports enter the captures. The public browser release can show an earlier survey. The standalone web cameras have separate manifests.
 
 Run `python3 -BS tools/readme_frames.py` with FFmpeg on PATH to compare registered rectangles, times and poster pixels. Run `tools/gallery.sh check` for every frame and `python3 -BS tools/guide_check.py --coverage` for the guide links and reduced-motion alternatives.
 

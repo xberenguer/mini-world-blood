@@ -2,27 +2,15 @@
 
 **[Open Las Vegas](https://xberenguer.github.io/mini-world-blood/)** · **[Drive to LA](https://xberenguer.github.io/mini-world-blood/drive/)** · **[Explore Los Angeles](https://xberenguer.github.io/mini-world-blood/la/)** · **[Barcelona](#barcelona-and-the-coast)** · **[Earth](https://xberenguer.github.io/mini-world-blood/earth/)** · **[Build and install](#build)**
 
-<a href="docs/gallery/readme-mandalay.webp?raw=1"><img src="docs/gallery/readme-mandalay.webp" alt="South Las Vegas in daylight. Mandalay Bay’s gold towers sit between the Luxor pyramid, Allegiant Stadium and the airport runways." width="100%"></a>
-
-**Mandalay Bay, looking across the south Strip.** Follow the curve of the pool deck to the convention halls, then follow the taxiways on the right to Harry Reid International Airport.
-
 [Blood](https://blood-lang.org/) draws the city in printable ASCII. Drag to move, tap a time arrow to advance a minute or hold it to watch the light change. **Now** brings the clock back to local time. For a hands-free trip, choose **Destinations → City tour**.
 
 **Gallery** · [Vegas](#a-day-in-las-vegas) · [Beyond the Strip](#beyond-the-strip) · [I-15](#from-flamingo-road-to-city-hall) · [Los Angeles](#los-angeles) · [Ports](#two-working-ports) · [Barcelona](#barcelona-and-the-coast) · [Weather](#one-storm-across-two-states) · [Earth](#from-the-mojave-to-orbit)
 
-Every still shows a playable camera at full width. The two moving details are crops of the screens directly above them. Select a Vegas image to see its whole frame. The [January 1 desktop preview](https://github.com/xberenguer/mini-world-blood/tree/codex/silverton-bass-pro-20270101) includes newer buildings and fireworks than the browser release.
+Every Las Vegas screen opens at full size. The Plaza animation is a crop of the frame immediately above it. Traffic, crowds and fireworks are simulated.
 
 ## A day in Las Vegas
 
 [Open the Strip](https://xberenguer.github.io/mini-world-blood/#view=1798410000000,0,0) in afternoon light or [watch a day in 17 seconds](docs/WATCH.md). On the [connected desktop](docs/world/DESKTOP.md), **Command + F3** returns to the Strip.
-
-### New Year on the north Strip
-
-<a href="docs/gallery/readme-north.webp?raw=1"><img src="docs/gallery/readme-north.webp" alt="Full north Strip screen late in the New Year show. Two rings open over the resorts and the Sphere is at bottom right." width="100%"></a>
-
-**Motion crop · 12:07 a.m. Pacific** · [Full screen](docs/gallery/readme-north.webp?raw=1)
-
-<a href="docs/gallery/readme-north.webp?raw=1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/readme-north-motion.webp"><img src="docs/gallery/readme-north-motion.gif" alt="A crop from the screen above. Fireworks rise over Fontainebleau and Resorts World and fade over the roofs." width="100%"></picture></a>
 
 ### Downtown after dark
 
@@ -31,8 +19,6 @@ Every still shows a playable camera at full width. The two moving details are cr
 **Motion crop · 12:04 a.m. Pacific** · [Full screen](docs/gallery/readme-plaza.webp?raw=1)
 
 <a href="docs/gallery/readme-plaza.webp?raw=1"><picture><source media="(prefers-reduced-motion: reduce)" srcset="docs/gallery/readme-plaza-motion.webp"><img src="docs/gallery/readme-plaza-motion.gif" alt="A crop of downtown from the preceding screen. Smaller bursts overlap above the Plaza beside the Fremont canopy." width="100%"></picture></a>
-
-The two New Year’s shows share the midnight clock on January 1, 2027. The downtown display has its own rhythm. The fireworks, vehicles and crowds are simulated. The loops switch to stills with reduced motion.
 
 [Events](docs/EVENTS.md) · [Animations by location](docs/WATCH.md) · [Replays by date](docs/REPLAYS.md) · [Still gallery](docs/GALLERY.md) · [Small details](docs/DETAILS.md) · [Live inputs](DATA.md#live-inputs) · [What is real](DATA.md#what-is-real)
 
@@ -60,21 +46,11 @@ Use the interchange to find the resort. The blue water marks the hotel courtyard
 
 ## From Flamingo Road to City Hall
 
-<a href="https://xberenguer.github.io/mini-world-blood/drive/#drive=1798389000000,328511000,1700"><img src="docs/gallery/drive-cajon-full.webp" alt="Interstate 15 winding between the ridges of Cajon Pass" width="100%"></a>
-
-**Cajon Pass.** Follow the two carriageways as they split around the hillside. [Start the drive](https://xberenguer.github.io/mini-world-blood/drive/) and press **Drive** to follow the orange car from Las Vegas to Los Angeles. Choose a road scene and press **Resume** to continue from there.
+**Cajon Pass.** [Start the drive](https://xberenguer.github.io/mini-world-blood/drive/) and press **Drive** to follow the orange car from Las Vegas to Los Angeles. Choose a road scene and press **Resume** to continue from there.
 
 [Drive offline](https://github.com/xberenguer/mini-world-blood/releases/download/weather-trails-20261229/I-15.html) · [Controls and route](docs/world/DRIVE.md) · [Surveyed carriageways](docs/world/OPPOSING.md) · [Seven routes across the desert](docs/world/MOJAVENETWORK.md)
 
 ## Los Angeles
-
-<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-1288000,-8814000,19"><img src="docs/gallery/la-region-full.webp" alt="The Los Angeles region from the Pacific coast to the mountains" width="100%"></a>
-
-**Region view.** The Pacific and the mountains frame the basin. Select the image to open this view, then follow the freeways toward downtown.
-
-<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-560700,203800,1100"><img src="docs/gallery/la-downtown-full.webp" alt="Downtown Los Angeles towers and the streets around the Civic Center" width="100%"></a>
-
-**Downtown.** Look for the ramps north of the towers and the smaller blocks across the freeway.
 
 [Open Los Angeles](https://xberenguer.github.io/mini-world-blood/la/) · [Download the offline viewer](https://github.com/xberenguer/mini-world-blood/releases/download/la-dog-beach-20261230/Los-Angeles.html) · [City guide](docs/la/README.md) · [2 m ground comparison](docs/la/GROUND.md)
 
@@ -82,21 +58,13 @@ Use the interchange to find the resort. The blue water marks the hotel courtyard
 
 ### Two working ports
 
-<a href="https://xberenguer.github.io/mini-world-blood/la/#view=1798408836217,-706000,-34733000,185"><img src="docs/gallery/la-port-full.webp" alt="The Port of Los Angeles, its piers and ships beyond the breakwater" width="100%"></a>
-
 Follow a [pilot boat at the Port of Los Angeles](docs/la/HARBOR.md) or cross to the [Queen Mary landing](docs/la/AQUALINK.md) in Long Beach. The harbor replays use modeled vessel movements.
 
 ## Barcelona and the coast
 
-<a href="docs/BARCELONA-METRO.md#bcn-city-full"><img src="docs/gallery/bcn-city-full.webp" alt="Barcelona’s street grid between the hills and the Mediterranean harbor" width="100%"></a>
-
-**City view.** Follow the diagonal avenues through the grid to the waterfront. Select the picture to find the matching camera. Append its `#view` code to the address of the downloaded viewer, reload and press **Play**.
-
 [Download Barcelona](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Barcelona.html) · [Zoom in from Earth](https://github.com/xberenguer/mini-world-blood/releases/download/barcelona-daylight-20261231/Earth.html) · [Metro guide and replay positions](docs/BARCELONA-METRO.md#in-the-viewer)
 
 ## One storm across two states
-
-<a href="https://xberenguer.github.io/mini-world-blood/earth/#view=1707170160000,35000000,-117000000,11700000,1"><img src="docs/gallery/weather-earth-storm-full.webp" alt="The February 2024 storm over the Pacific and western North America" width="100%"></a>
 
 The [February 2024 replay](docs/world/WEATHER.md) connects satellite, radar, weather station and stream gauge records. Follow the storm from the Pacific to [Ballona Creek](docs/la/BALLONA.md) and [Fremont Street](docs/VISITORRAIN.md). The [source notes](docs/world/OBSERVATION-SOURCES.md) explain where observations end and animation begins.
 
