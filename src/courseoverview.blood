@@ -1,0 +1,93 @@
+namespace projector
+
+// The resident RGN2 can predate the two registered grass plates. Rebuild
+// only this small rectangle from their joined daylight material. Keep two
+// coarse texels of padding so bilinear taps can cross any painted edge.
+// These are survey samples, before shadows, night lights or ASCII.
+const COURSE_LEFT:i32=608
+const COURSE_TOP:i32= -144
+const COURSE_WIDTH:i32=448
+const COURSE_HEIGHT:i32=336
+const COURSE_X:i32=(COURSE_LEFT-VALLEY_TILE_LEFT)*128
+const COURSE_Y:i32=(COURSE_TOP-VALLEY_TILE_TOP)*128
+const COURSE_FINE:u64=112*84*3
+const COURSE_MID:u64=56*42*3
+const COURSE_SIZE:u64=COURSE_FINE+COURSE_MID+28*21*3
+
+// Use the same rounding as the wider renderer. The 16-sample plane is
+// reduced directly from the fine one to avoid rounding it twice.
+priv fn course_reduce(mut buf:[u8],span:u64,offset:u64) {
+    let width=112/span
+    let round=(span*span/2).to_u32()
+    for j in 0u64..(84/span) {
+        for i in 0u64..width {
+            for channel in 0u64..3 {
+                let sum=round
+                for y in 0u64..span {
+                    let a=3*((j*span+y)*112+i*span)+channel
+                    for x in 0u64..span {sum+=buf[a+3*x].to_u32()}
+                }
+                buf[offset+3*(j*width+i)+channel]=(sum/(span*span).to_u32()).to_u8()
+            }
+        }
+    }
+}
+
+// A fringe texel may also contain a road or a roof. Retain the original
+// wide color at every sample outside the same polygon used at street scale.
+priv fn course_texel(base:u32,x:i32,y:i32,day:[u32],north:[u32])->u32 {
+    let total=0x800080008u64
+    for v in y..(y+4) {
+        for u in x..(x+4) {
+            let c=if !wynn_lawn(u,v) {base} else if v<0 {
+                north[((v-NORTH_TOP)*NORTH_COLS+u-NORTH_LEFT).to_u64()]
+            } else {day[(v*1280+u).to_u64()]}
+            total+=zoom_pack(c)
+        }
+    }
+    region_rgb((total>>4)&0xff00ff00ffu64)
+}
+
+fn course_material(day:[u32],map:South,wide:[u8])->Vec<u8> {
+    if wide.len()!=REGION_FILE || day.len()!=1280*832 || map.survey_time!=1798320081 ||
+            map.gardens.center.len()==0 || !north_ready(map) {return Vec.filled(0,0u8)}
+    let .Some(rows)=map.solar.plants.north else {return Vec.filled(0,0u8)}
+    let .Some(north)=map.north else {return Vec.filled(0,0u8)}
+    if rows.len()<GROW_ROWS || north.survey_time!=map.survey_time {return Vec.filled(0,0u8)}
+    let buf=Vec.filled(COURSE_SIZE,0u8)
+    for v in 0i32..84 {
+        for u in 0i32..112 {
+            let a=3*((COURSE_Y/512+v)*8192+COURSE_X/512+u).to_u64()
+            let base=region_rgb(overview_pixel(wide,a))
+            let c=course_texel(base,COURSE_LEFT+4*u,COURSE_TOP+4*v,day,north.light)
+            let p=3*(v*112+u).to_u64()
+            buf[p]=c.to_u8()
+            buf[p+1]=(c>>8).to_u8()
+            buf[p+2]=(c>>16).to_u8()
+        }
+    }
+    course_reduce(mut buf,2,COURSE_FINE)
+    course_reduce(mut buf,4,COURSE_FINE+COURSE_MID)
+    buf
+}
+
+fn course_visible(x:i32,y:i32,n:i32)->bool {
+    x<COURSE_X+COURSE_WIDTH*128 && x+1280*n>COURSE_X &&
+        y<COURSE_Y+COURSE_HEIGHT*128 && y+832*n>COURSE_Y
+}
+
+// Inputs use the original unrounded world origin at 1/128 sample. Reuse
+// the ordinary bilinear kernel and octave weights as the camera moves.
+priv fn course_sample(buf:[u8],x:i32,y:i32,step:i32,unit:i32,mix:u64)->u32 {
+    let w=COURSE_WIDTH*128/unit
+    let h=COURSE_HEIGHT*128/unit
+    let base=if unit==512 {0u64} else if unit==1024 {COURSE_FINE} else {COURSE_FINE+COURSE_MID}
+    let u=region_tap(x,step,unit,w,3)
+    let v=region_tap(y,step,unit,h,w*3)
+    let c=region_filter(buf,u,v,base)
+    if mix==0 {return region_rgb(c)}
+    let lower=base+(w*h*3).to_u64()
+    let a=region_tap(x,step,unit*2,w/2,3)
+    let b=region_tap(y,step,unit*2,h/2,w*3/2)
+    region_rgb(region_mix(c,region_filter(buf,a,b,lower),mix))
+}
