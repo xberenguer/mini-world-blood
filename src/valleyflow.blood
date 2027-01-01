@@ -1,0 +1,225 @@
+namespace projector
+
+// Supplementary traffic scenario for the 2026-12-26 Nevada census.
+// Travel time, attendance and signal phasing are modeled. The survey
+// supplies the actual paths, directions, lane groups and controls.
+// Keep the measured counters and the county household roster distinct.
+const FLOW_BYTES:u64=45889948
+const FLOW_CRC:u32=0x3df75b64
+const FLOW_PERIOD:i64=120000
+
+@derive(Copy)
+struct FlowRoads {
+    index:u64=0,runs:u64=0,points:u64=0,slots:u64=0
+}
+
+@inline
+priv fn flow_word(b:[u8],at:u64)->u64 {std.bytes.load_u32_le(b,at).to_u64()}
+
+fn flow_valid(b:[u8])->bool {
+    if b.len()!=FLOW_BYTES || b[0]!=86 || b[1]!=76 || b[2]!=70 || b[3]!=49 ||
+            flow_word(b,4)!=1798320081 || flow_word(b,8)!=120000 ||
+            flow_word(b,12)!=84 || flow_word(b,16)!=128 ||
+            flow_word(b,20)!=64+4*(128*84+1) || flow_word(b,36)!=b.len() ||
+            flow_word(b,40)!=40 || flow_word(b,44)!=12 || flow_word(b,48)!=12 ||
+            flow_word(b,52)!=170975 || flow_word(b,56)!=213920 || flow_word(b,60)!=127035 {return false}
+    if std.hash.crc32c(b)!=FLOW_CRC {return false}
+    let index=flow_word(b,20)
+    let runs=flow_word(b,24)
+    let points=flow_word(b,28)
+    let slots=flow_word(b,32)
+    if runs<index || points!=runs+40*flow_word(b,56) || slots<points ||
+            slots>b.len() || (slots-points)%12!=0 || (b.len()-slots)%12!=0 {return false}
+    let end=0u64
+    for t in 0u64..128*84+1 {
+        let id=flow_word(b,64+4*t)
+        if id<end || index+4*id>runs {return false}
+        end=id
+    }
+    if index+4*end!=runs {return false}
+    for i in 0u64..end {
+        if flow_word(b,index+4*i)>=flow_word(b,56) {return false}
+    }
+    let v=0u64
+    let k=0u64
+    for i in 0u64..flow_word(b,56) {
+        let at=runs+40*i
+        let n=std.bytes.load_u16_le(b,at+20).to_u64()
+        let count=b[at+22].to_u64()
+        if n<2 || count<1 || count>26 || b[at+23]<1 || b[at+23]>7 ||
+                v!=flow_word(b,at+16) || k!=flow_word(b,at+24) ||
+                flow_word(b,at+28)==0 || flow_word(b,at+28)>flow_word(b,52) ||
+                flow_word(b,at+36)>31 {return false}
+        v+=n
+        k+=count
+    }
+    points+12*v==slots && slots+12*k==b.len()
+}
+
+fn flow_read()->Vec<u8> needs {std.sys.Fs,std.sys.Stdio} {
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("valley-flow.bin",FLOW_BYTES)?}
+        catch {std.sys.IoError{..}=>return Vec.filled(0,0u8)}
+    if !flow_valid(data.view_of()) {
+        std.sys.Stdio.eprintln("Skipping incompatible valley-flow.bin")
+        return Vec.filled(0,0u8)
+    }
+    std.sys.Stdio.eprintln("Valley traffic · 127035 surveyed ways · extra demand modeled · © OpenStreetMap contributors")
+    std.bytes.Bytes.into_vec(move data)
+}
+
+// Integrate entry and departure instead of stopping an entire stream
+// for the same frame. The capped ramp makes position and velocity
+// continuous, including when a short pause has no stationary plateau.
+priv fn flow_ramp(z:i64,r:i64)->i64 {
+    if z<= -r {return 0}
+    if z>=r {return z}
+    (z+r)*(z+r)/(4*r)
+}
+
+fn flow_motion(age:i64,span:i64,total:i64,back:i64)->(i64,i32) {
+    if total<=span || back<=0 {return (std.num.min(age,span-1),0)}
+    let pause=total-span
+    let at=span-back
+    let r=std.num.max(1i64,std.num.min(1300i64,std.num.min(back,at)))
+    let dt=age-at
+    let step=age-flow_ramp(dt,r)+flow_ramp(dt-pause,r)
+    let brake=if dt< -r-440 || dt>=pause {0i32}
+        else {std.num.clamp(((dt+r+440)*256/440).to_i32(),0,256)}
+    (std.num.clamp(step,0,span-1),brake)
+}
+
+// A stable slot belongs to one directional lane for the full drive,
+// even across a map seam or a held-clock release. Distinct from the
+// DMV keys used by recurring households, errands, cabs and bus fleets.
+fn flow_ticket(lane:i64,slot:i64)->i64 {
+    4000000000i64+lane*4096+((slot%4096)+4096)%4096
+}
+
+@derive(Copy)
+struct FlowTime {
+    phase:i64,selected:i64,offset:i64
+    weekend:bool
+}
+
+fn flow_attendance(t:FlowTime,cycle:i64,rank:i32)->i32 {
+    // Evaluate once at trip origin, not on every block entered. A seek
+    // still uses motion time for the car and selected time for gates.
+    let ms=cycle*FLOW_PERIOD+t.offset
+    let minute=(((ms/60000)%1440+1440)%1440).to_i32()
+    let hour=(minute/60).to_u64()
+    let ordinary=[690i32,557,443,350,357,500,729,934,958,907,873,898,936,913,923,972,
+        994,1000,995,973,938,894,819,734,690]
+    let weekend=[756i32,691,562,442,347,396,534,663,773,869,924,964,983,974,970,968,
+        961,953,955,958,963,953,906,841,756]
+    let f=minute%60
+    let q=if t.weekend {(weekend[hour]*(60-f)+weekend[hour+1]*f)/60}
+        else {(ordinary[hour]*(60-f)+ordinary[hour+1]*f)/60}
+    if rank==1 && minute<360 {q*69/100} else {q}
+}
+
+fn flow_closed(flags:u64,t:FlowTime,age:i64,total:i64,id:i32)->bool {
+    if flags<4 {return false}
+    let entry=t.selected-age
+    let leave=entry+total
+    // Intersect the whole passage. Do not let a booking reappear in
+    // the middle of a closed approach when a road reopens.
+    if flags&8!=0 && entry<NYE_WEST_END && leave>NYE_WEST_START {return true}
+    if flags&4!=0 && entry<1798797600000 && leave>1798770600000 {
+        let cutoff=1798770600000i64+(strip_close_minute(id)-1110).to_i64()*60000
+        if leave>cutoff {return true}
+    }
+    flags&16!=0 && entry<1798804800000 && leave>1798765200000
+}
+
+priv fn flow_lane(mut cars:Vec<HomeVehicle>,data:[u8],ix:FlowRoads,at:u64,box:MapBox,t:FlowTime) {
+    let count=data[at+22].to_u64()
+    let rank=data[at+23].to_i32()
+    let slots=ix.slots+12*flow_word(data,at+24)
+    let lane=flow_word(data,at+28).to_i64()
+    let flags=flow_word(data,at+36)
+    let local=t.phase-rim_word(data,at+32).to_i64()
+    let cycle=local/FLOW_PERIOD
+    if local<0 && local%FLOW_PERIOD!=0 {cycle-=1}
+    let head=local-cycle*FLOW_PERIOD
+    let lo=0u64
+    let hi=count
+    // Entered slots are ordered, including the wrap past midnight.
+    while lo+1<hi {
+        let j=(lo+hi)/2
+        if flow_word(data,slots+12*j).to_i64()<=head {lo=j} else {hi=j}
+    }
+    let first=ix.points+12*flow_word(data,at+16)
+    let last=first+12*(std.bytes.load_u16_le(data,at+20).to_u64()-1)
+    let leg=HomeLeg{first:first,last:last}
+    let span=home_mark_time(data,last)
+    let j=lo
+    let until=head
+    let turn=cycle
+    // FIFO service means every earlier booking has also left once the
+    // first expired tail is encountered. No sweep of absent road users.
+    while until<=2147483647 {
+        let pos=slots+12*j
+        let age=until-flow_word(data,pos).to_i64()
+        let total=flow_word(data,pos+4).to_i64()
+        if age>=total {break}
+        let token=turn*count.to_i64()+j.to_i64()
+        let ticket=flow_ticket(lane,token)
+        let choice=auto_seed(token,lane.to_i32())
+        if choice%1000<flow_attendance(t,turn,rank) && !flow_closed(flags,t,age,total,choice) {
+            let (step,stop)=flow_motion(age,span,total,flow_word(data,pos+8).to_i64())
+            let pose=home_point(data,leg,step)
+            if rim_in_box(pose.p,box) {
+                let ramp=std.num.max(1i64,std.num.min(1050i64,total/4)).to_i32()
+                let a=if flags&1!=0 && age<1050 {lamp_fade(age.to_i32(),ramp)} else {256}
+                let b=if flags&2!=0 && total-age<1050 {lamp_fade((total-age).to_i32(),ramp)} else {256}
+                pose.fade=std.num.min(a,b)
+                // Several real cars share a single final 5x7 glyph.
+                // Keep the same body. Brake lights should remain separate
+                // inside a queue rather than saturate the whole lane.
+                stop=stop*(92+auto_seed(ticket,7421)%44)/256
+                pose.brake=stop
+                if pose.fade>0 {
+                    let car=SouthCar{ticket:ticket,paint:auto_seed(ticket,7449)/100,
+                        body:.Personal,brake:stop}
+                    cars.push(HomeVehicle{pose:pose,car:car})
+                }
+            }
+        }
+        if j==0 {j=count;until+=FLOW_PERIOD;turn-=1}
+        j-=1
+    }
+}
+
+fn flow_collect(mut cars:Vec<HomeVehicle>,data:[u8],box:MapBox,phase:i64,selected:i64) {
+    if data.len()!=FLOW_BYTES || box.right<=VALLEY_TILE_LEFT || box.bottom<=VALLEY_TILE_TOP ||
+            box.left>=VALLEY_TILE_RIGHT || box.top>=VALLEY_TILE_BOTTOM {return}
+    let ix=FlowRoads{index:flow_word(data,20),runs:flow_word(data,24),
+        points:flow_word(data,28),slots:flow_word(data,32)}
+    let d=vegas_date(phase)
+    let t=FlowTime{phase:phase,selected:selected,offset:d.offset.to_i64()*60000,
+        weekend:d.weekday==0 || d.weekday==6}
+    let left=std.num.max(box.left,VALLEY_TILE_LEFT)
+    let top=std.num.max(box.top,VALLEY_TILE_TOP)
+    let x0=(left-VALLEY_TILE_LEFT)/256
+    let y0=(top-VALLEY_TILE_TOP)/256
+    let x1=std.num.min(VALLEY_TILE_COLS,(box.right-1-VALLEY_TILE_LEFT)/256+1)
+    let y1=std.num.min(VALLEY_TILE_ROWS,(box.bottom-1-VALLEY_TILE_TOP)/256+1)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let start=64+4*(y*VALLEY_TILE_COLS+x).to_u64()
+            let first=flow_word(data,start)
+            let last=flow_word(data,start+4)
+            for i in first..last {
+                let at=ix.runs+40*flow_word(data,ix.index+4*i)
+                let l=rim_word(data,at)
+                let a=rim_word(data,at+4)
+                if l>=box.right || a>=box.bottom || rim_word(data,at+8)<box.left ||
+                        rim_word(data,at+12)<box.top {continue}
+                // First cell of the clipped box owns a road crossing
+                // multiple tiles. The side of entry never changes its ID.
+                if x>x0 && l<VALLEY_TILE_LEFT+x*256 || y>y0 && a<VALLEY_TILE_TOP+y*256 {continue}
+                flow_lane(mut cars,data,ix,at,box,t)
+            }
+        }
+    }
+}
