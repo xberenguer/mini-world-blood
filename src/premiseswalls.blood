@@ -4,7 +4,7 @@ namespace projector
 // can be a roof or a wall, and an unoriented wall can have direction zero.
 // Keep the actual winning samples while the projectors still know which.
 struct PremisesOcclusion {
-    north:u64=0,district:u64=0,full:u64=0,edge:u64=0
+    north:u64=0,district:u64=0,city:u64=0,full:u64=0,edge:u64=0
 }
 
 @inline
@@ -31,31 +31,37 @@ fn premises_protect(mut paint:[u8],map:South)->PremisesOcclusion {
     let proof=PremisesOcclusion{}
     let north=map.solar.roofs.rise_walls.len()==RISE_SIZE
     let district=map.solar.south_district
-    if !north && !district {return proof}
+    let city=map.solar.roofs.wall_cells.len()==WALL_CITY
+    if !north && !district && !city {return proof}
     for id in 0u64..PREMISE_TILES {
         let begin=flow_word(paint,32+4*id)
         let end=flow_word(paint,36+4*id)
         if begin==end {continue}
         let tx=VALLEY_TILE_LEFT+(id%128).to_i32()*256
         let ty=VALLEY_TILE_TOP+(id/128).to_i32()*256
-        if ty+256<=RISE_TOP {continue}
+        if ty+256<=NORTH_TOP || tx+256<=NORTH_LEFT {continue}
         for i in begin..end {
             let p=PREMISE_FIRST+12*i
             if paint[p+3]&127!=0 || std.bytes.load_u32_le(paint,p+8)!=0 {continue}
             let x=tx+paint[p].to_i32()
             let y=ty+paint[p+1].to_i32()
-            let walls=0u8
-            if north && x>=RISE_LEFT && x<RISE_LEFT+RISE_W && y>=RISE_TOP && y<0 {
-                walls=map.solar.roofs.rise_walls[((y-RISE_TOP)*RISE_W+x-RISE_LEFT).to_u64()]
+            let mask=0u8
+            if city && x>=NORTH_LEFT && x<VALLEY_RIGHT && y>=NORTH_TOP && y<VALLEY_BASE {
+                mask=map.solar.roofs.wall_cells[((y-NORTH_TOP)*VALLEY_W+x-NORTH_LEFT).to_u64()]&15
+            }
+            let district_mask=0u8
+            if district && y>=PECOS_Y {
+                district_mask=premises_district_wall(map.pecos_block,x,y)
+                if y<MAP_H {district_mask|=premises_district_wall(map.bay_block,x,y)}
+                else {district_mask|=premises_district_wall(map.silver_block,x,y)}
+            }
+            let walls=premises_wall_count(mask|district_mask)
+            if north && x>=RISE_LEFT && x<RISE_LEFT+RISE_W && y>=RISE_TOP && y<0 &&
+                    map.solar.roofs.rise_walls[((y-RISE_TOP)*RISE_W+x-RISE_LEFT).to_u64()]!=0 {
+                if !city {walls=map.solar.roofs.rise_walls[((y-RISE_TOP)*RISE_W+x-RISE_LEFT).to_u64()]}
                 if walls!=0 {proof.north+=1}
-            }
-            if district && y>=0 {
-                let mask=premises_district_wall(map.pecos_block,x,y)
-                if y<MAP_H {mask|=premises_district_wall(map.bay_block,x,y)}
-                else {mask|=premises_district_wall(map.silver_block,x,y)}
-                walls=premises_wall_count(mask)
-                if walls!=0 {proof.district+=1}
-            }
+            } else if district_mask!=0 {proof.district+=1}
+            else if walls!=0 {proof.city+=1}
             if walls==0 {continue}
             if walls==4 {proof.full+=1} else {proof.edge+=1}
             paint[p+2]=premises_wall_alpha(paint[p+2],walls)

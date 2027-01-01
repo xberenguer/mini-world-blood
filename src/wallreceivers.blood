@@ -1,0 +1,106 @@
+namespace projector
+
+// Temporary coverage for the city survey. Each low bit is one visible
+// vertical quarter. The high nibble stops a trace at an actual surface.
+// This is separate from sky visibility and never changes a sunlight ray.
+const WALL_CITY:u64=5760*4864
+
+@inline
+priv fn wall_replace(old:u8,h:u32)->u8 {
+    let bits=old&15
+    for j in 0u32..4 {
+        let z=(h>>(j*8))&255
+        let bit=1u8<<j.to_u8()
+        if z==255 {bits|=bit}
+        else if z!=254 {bits&=255u8^bit}
+    }
+    bits
+}
+
+// In the original RFS1, an omitted sample can be either empty or a
+// solid face. Trace only below a positive high roof. Stop at grade, at
+// another receiver or at the maximum drop to that roof's own ground.
+// Never infer a wall from a missing record alone. A half-column on
+// either side may hit another roof first.
+priv fn wall_trace(mut cells:[u8],sun:[u8],x:i32,y:i32,h:u32) {
+    let stride=VALLEY_W.to_u64()
+    for side in 0u32..2 {
+        let lower=(h>>(16+8*side))&255
+        let upper=(h>>(8*side))&255
+        let z=if lower==255 {upper} else {lower}
+        if z<12 || z>=254 {continue}
+        let first=if lower==255 {2*y+1} else {2*y+2}
+        let last=std.num.min(first+z.to_i32(),2*VALLEY_H)
+        for row in first..last {
+            let v=row/2
+            let k=v.to_u64()*stride+x.to_u64()
+            let bit=1u8<<(side+2*(row%2).to_u32()).to_u8()
+            if cells[k]&(bit<<4)!=0 {break}
+            let wx=x+NORTH_LEFT
+            let wy=v+NORTH_TOP
+            if sun[district_sun_index(wx,wy)+1]&district_sun_bit(wx,wy)!=0 {break}
+            cells[k]|=bit
+        }
+    }
+}
+
+priv fn wall_base(r:RoofReceivers,sun:[u8])->Vec<u8> {
+    if r.rows.len()!=VALLEY_H.to_u64()+1 || sun.len()<SOLAR_BASE {return Vec.filled(0,0u8)}
+    let cells=Vec.filled(WALL_CITY,0u8)
+    for row in 0u64..VALLEY_H.to_u64() {
+        for j in r.rows[row].to_u64()..r.rows[row+1].to_u64() {
+            let f=r.faces[j]
+            let height=(f>>32).to_u32()
+            let stop=0u8
+            for q in 0u32..4 {
+                if (height>>(8*q))&255!=255 {stop|=16u8<<q.to_u8()}
+            }
+            cells[row*VALLEY_W.to_u64()+(f&0xffffffff)]=stop
+        }
+    }
+    for row in 0u64..VALLEY_H.to_u64() {
+        for j in r.rows[row].to_u64()..r.rows[row+1].to_u64() {
+            let f=r.faces[j]
+            wall_trace(mut cells,sun,(f&0xffffffff).to_i32(),row.to_i32(),(f>>32).to_u32())
+        }
+    }
+    cells
+}
+
+// The registered projector uses 254 for untouched quarters, 255 for
+// explicit walls. Save those results before all-wall cells are discarded.
+priv fn wall_window(mut cells:[u8],h:[u32],left:i32,top:i32,w:i32,rows:i32) {
+    if cells.len()!=WALL_CITY {return}
+    for y in 0i32..rows {
+        let k=((top-NORTH_TOP+y)*VALLEY_W+left-NORTH_LEFT).to_u64()
+        for x in 0u64..w.to_u64() {
+            let z=h[(y*w).to_u64()+x]
+            if z!=0xfefefefe {cells[k+x]=wall_replace(cells[k+x],z)}
+        }
+    }
+}
+
+test "Registered receivers replace only painted quarters, including roofs over an older wall" {
+    assert wall_replace(15,0)==0
+    assert wall_replace(0,0xffffffff)==15
+    assert wall_replace(5,0xfefefefe)==5
+    assert wall_replace(9,0x10fffeff)==5
+    assert wall_replace(15,0x00050001)==0
+}
+
+test "City wall traces stop at grade and can lose one half to a nearer receiver" {
+    let cells=Vec.filled(9*5760,0u8)
+    let sun=Vec.filled(32+2*2880*5,0u8)
+    cells[2*5760]=16
+    sun[32+2*2880*2+1]=1
+    wall_trace(mut cells,sun,0,0,0x10101010)
+    assert cells[5760]==15
+    assert cells[2*5760]==26
+    assert cells[3*5760]==10
+    assert cells[4*5760]==0
+    assert cells[5*5760]==0
+    wall_trace(mut cells,sun,2,0,0xffffffff)
+    assert cells[5762]==0
+    wall_trace(mut cells,sun,4,0,0x0c0c0c0c)
+    assert cells[6*5760+4]==15 && cells[7*5760+4]==0
+}
