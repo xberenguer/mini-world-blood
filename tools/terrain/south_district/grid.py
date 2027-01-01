@@ -66,10 +66,10 @@ PINS = dict(
 )
 
 
-def verified(path):
+def verified(path, *, pins=PINS):
     with path.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    if digest != PINS[path.name]:
+    if digest != pins[path.name]:
         raise ValueError(f"Survey edition mismatch for {path.name}")
     return path
 
@@ -83,7 +83,10 @@ def world(east, north):
     lon, lat = GEO(east, north)
     e = (np.asarray(lon) + 115.1728) * 90000
     n = (np.asarray(lat) - 36.1142) * 111000
-    return 830.8245 + 0.277079 * e - 0.267761 * n, 513.8031 - 0.186376 * e - 0.195327 * n
+    return (
+        830.8245 + 0.277079 * e - 0.267761 * n,
+        513.8031 - 0.186376 * e - 0.195327 * n,
+    )
 
 
 def utm(x, y):
@@ -111,7 +114,9 @@ class Lattice:
         ]
         if not valid:
             return np.zeros(self.shape, dtype)
-        return rasterize(valid, out_shape=self.shape, transform=self.transform, dtype=dtype)
+        return rasterize(
+            valid, out_shape=self.shape, transform=self.transform, dtype=dtype
+        )
 
     def mask(self, shapes):
         return self.draw((geom, 1) for geom in shapes).astype(bool)
@@ -127,7 +132,9 @@ class Grid(Lattice):
         self.name = area
         self.spec = AREAS[area]
         self.bounds = window(self.spec)
-        self.ways = {k: pair for k, pair in ways.items() if pair[1].intersects(self.bounds)}
+        self.ways = {
+            k: pair for k, pair in ways.items() if pair[1].intersects(self.bounds)
+        }
         bx, by, bw, bh = block
         x, y = world(*np.array(self.bounds.exterior.coords).T)
         self.left = max(bx, int(x.min()) - 2)
@@ -171,22 +178,30 @@ class Grid(Lattice):
             else:
                 self.inside &= (n >= 3994620) & (e >= 666396)
             if area in ("laswest", "cross", "middle", "threshold"):
-                self.inside &= (e >= max(664440, base_e + 15)) & (e < base_e + cols * SPACING - 15)
+                self.inside &= (e >= max(664440, base_e + 15)) & (
+                    e < base_e + cols * SPACING - 15
+                )
             elif area in ("terminal", "delta", "cargo"):
                 self.inside &= (
-                    (e >= base_e + 15) & (e < base_e + cols * SPACING - 15) & (n < 3995808)
+                    (e >= base_e + 15)
+                    & (e < base_e + cols * SPACING - 15)
+                    & (n < 3995808)
                 )
             else:
                 self.inside &= (
-                    (e >= base_e + 15) & (e < base_e + cols * SPACING - 15) & (n >= 3995808)
+                    (e >= base_e + 15)
+                    & (e < base_e + cols * SPACING - 15)
+                    & (n >= 3995808)
                 )
         elif area in ("corridor", "hangar"):
             self.inside &= e < 666396
 
 
-def read_ways(root):
+def read_ways(root, *, check=verified):
     ways = {}
-    for key, (tags, points, _) in json.loads(verified(root / "ways.json").read_text()).items():
+    for key, (tags, points, _) in json.loads(
+        check(root / "ways.json").read_text()
+    ).items():
         closed = len(points) >= 4 and points[0] == points[-1]
         line = sh.LineString(points)
         if closed and ("highway" not in tags or tags.get("area:highway")):

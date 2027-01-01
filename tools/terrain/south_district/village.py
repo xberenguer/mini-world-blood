@@ -59,14 +59,26 @@ def finish(grid, out, field, roads, buildings):
     stamp(east, SAND, 2)
     stamp(
         Polygon(
-            [(-461, -248), (-425, -235), (-404, -245), (-403, -323), (-431, -308), (-446, -277)]
+            [
+                (-461, -248),
+                (-425, -235),
+                (-404, -245),
+                (-403, -323),
+                (-431, -308),
+                (-446, -277),
+            ]
         ),
         ISLAND,
         0,
     )
     stamp(LineString([(-490, -236), (-504, -256), (-506, -293)]).buffer(5.0), WORK, 0)
     stamp(box(-355, -482, -157, -398), SAND, 1)
-    stamp(box(-262, -388, -169, -338), ISLAND, 1)
+    # East of Hyatt, the vacant ground ends at the tree strip. The short
+    # double bank shares the aisle with the hotel and stops above the bend.
+    stamp(box(-241, -388, -169, -338), ISLAND, 1)
+    stamp(box(-273, -382, -244, -338), LOT, 10)
+    divider = shape(box(-244, -387, -240, -338)) & free
+    out[divider] = [PLANT, 0, 3, 0]
     stamp(box(-962, 207, -881, 404), SAND, 2)
 
     # The northeast contractor yard, open slab and gravel shoulders on
@@ -99,7 +111,15 @@ def finish(grid, out, field, roads, buildings):
         stamp(LineString([a, b]).buffer(4, cap_style="flat"), SERVICE, 1)
     # Preserve the parcel edge west of I-15. Omit the sloped bridge deck.
     wedge = Polygon(
-        [(-347, 234), (-263, 271), (-220, 276), (-170, 281), (-165, 251), (-227, 254), (-284, 248)]
+        [
+            (-347, 234),
+            (-263, 271),
+            (-220, 276),
+            (-170, 281),
+            (-165, 251),
+            (-227, 254),
+            (-284, 248),
+        ]
     )
     stamp(wedge, ISLAND, 1)
     stamp(
@@ -167,7 +187,11 @@ def finish(grid, out, field, roads, buildings):
     # Let clustered NIR detections retain the trees around the margins.
     r, g, b, ir = field.red, field.green, field.blue, field.nir
     leaf = (r < 163) & (g > b + 5) & (g >= r - 14) & (ir > r * 1.33) & (ir > r + 27)
-    margin = free & ((k == SAND) | (k == ISLAND) | (k == LOT) | (k == PAVED)) & (field.height < 15)
+    margin = (
+        free
+        & ((k == SAND) | (k == ISLAND) | (k == LOT) | (k == PAVED))
+        & (field.height < 15)
+    )
     plant = margin & (nd.uniform_filter(leaf.astype("f"), 3) > 0.43)
     out[plant] = [PLANT, 0, 0, 0]
     row[plant] = np.clip(np.rint(field.height[plant]), 0, 14).astype("u1")

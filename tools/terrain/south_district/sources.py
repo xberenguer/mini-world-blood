@@ -33,8 +33,8 @@ TO_GEO = Transformer.from_crs(3857, 4326, always_xy=True).transform
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def publish(path, content):
-    if path.name in PINS and sha256(content).hexdigest() != PINS[path.name]:
+def publish(path, content, *, pins=PINS):
+    if path.name in pins and sha256(content).hexdigest() != pins[path.name]:
         raise ValueError(f"Check the source edition before using {path.name}")
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(content)
@@ -44,7 +44,7 @@ def publish(path, content):
         Path(f.name).unlink()
 
 
-def obtain(path, address, fetch=False, limit=8 << 20):
+def obtain(path, address, fetch=False, limit=8 << 20, *, pins=PINS):
     if path.is_symlink():
         raise ValueError("Expected a regular survey file")
     if not path.exists() and fetch:
@@ -62,22 +62,22 @@ def obtain(path, address, fetch=False, limit=8 << 20):
                 time.sleep(2**attempt)
         if not content or len(content) > limit:
             raise ValueError(f"Unexpected size for {path.name}")
-        publish(path, content)
+        publish(path, content, pins=pins)
         if path.suffix == ".png":
             time.sleep(1)
     if not path.is_file() or path.stat().st_size > limit:
         raise ValueError(f"Missing or oversized {path.name}")
-    if path.name in PINS:
-        verified(path)
+    if path.name in pins:
+        verified(path, pins=pins)
     return path.read_bytes()
 
 
-def roads(pbf, output):
+def roads(pbf, output, *, zone=None, geo=None, pins=PINS):
     with pbf.open("rb") as f:
         if file_digest(f, "sha256").hexdigest() != PBF:
             raise ValueError("Expected the December 26, 2026 Nevada extract")
     if output.exists():
-        verified(output)
+        verified(output, pins=pins)
         return
     stream = osm.FileProcessor(
         str(pbf), osm.osm.NODE | osm.osm.WAY, thread_pool=osm.io.ThreadPool(1)
@@ -138,21 +138,26 @@ def roads(pbf, output):
     ways = {}
     north = sh.box(663200, 3991580, 670280, 3997200)
     south = sh.box(662880, 3989240, 665560, 3994920)
+    west, low, east, high = geo or (-115.21, 36.025, -115.082, 36.125)
     for w in stream:
         if len(w.nodes) < 2:
             continue
         p = w.nodes[0]
-        if not p.location.valid() or not (-115.21 < p.lon < -115.082 and 36.025 < p.lat < 36.125):
+        if not p.location.valid() or not (west < p.lon < east and low < p.lat < high):
             continue
         a = np.column_stack(XY([q.lon for q in w.nodes], [q.lat for q in w.nodes]))
         geom = sh.LineString(a)
-        if geom.intersects(north) or geom.intersects(south):
+        if (
+            geom.intersects(zone)
+            if zone is not None
+            else geom.intersects(north) or geom.intersects(south)
+        ):
             ways[w.id] = [
                 {k: v for k, v in w.tags if k in tags},
                 np.round(a, 3).tolist(),
                 w.version,
             ]
-    publish(output, json.dumps(ways).encode())
+    publish(output, json.dumps(ways).encode(), pins=pins)
 
 
 class Cloud:
@@ -167,7 +172,11 @@ class Cloud:
         depth, x, y, z = map(int, key.split("-"))
         step = self.side / (1 << depth)
         a, b, c = self.base + np.array([x, y, z]) * step
-        return c <= 960 and c + step >= 570 and region.intersects(sh.box(a, b, a + step, b + step))
+        return (
+            c <= 960
+            and c + step >= 570
+            and region.intersects(sh.box(a, b, a + step, b + step))
+        )
 
     def collect(self, sheets, max_depth):
         region = sh.union_all([window(spec) for spec in sheets.values()])
@@ -181,9 +190,13 @@ class Cloud:
             if len(seen) > 128:
                 raise ValueError("Unexpected subdivision")
             header = self.cache / ("h0.json" if key == "0-0-0-0" else f"h{key}.json")
-            data = json.loads(obtain(header, BASE + "ept-hierarchy/" + key + ".json", self.fetch))
+            data = json.loads(
+                obtain(header, BASE + "ept-hierarchy/" + key + ".json", self.fetch)
+            )
             for name, count in data.items():
-                if int(name.split("-")[0]) > max_depth or not self.intersects(region, name):
+                if int(name.split("-")[0]) > max_depth or not self.intersects(
+                    region, name
+                ):
                     continue
                 if count == -1 and name != key:
                     pending.append(name)
@@ -191,17 +204,20 @@ class Cloud:
                     tiles.add(name)
         return tiles
 
-    def verify(self):
-        required = sorted(self.collect(AREAS, 10) | self.collect(DETAIL, 11))
-        if len(required) != 2574:
+    def verify(self, areas=AREAS, detail=DETAIL, count=2574, digest_pin=LAS_DIGEST):
+        extra = self.collect(detail, 11) if detail else set()
+        required = sorted(self.collect(areas, 10) | extra)
+        if len(required) != count:
             raise ValueError("Unexpected point-cloud coverage")
         (self.cache / "laz").mkdir(exist_ok=True)
         digest = sha256()
         for filename in sorted(key + ".laz" for key in required):
-            data = obtain(self.cache / "laz" / filename, BASE + "ept-data/" + filename, self.fetch)
+            data = obtain(
+                self.cache / "laz" / filename, BASE + "ept-data/" + filename, self.fetch
+            )
             digest.update(filename.encode("ascii"))
             digest.update(sha256(data).digest())
-        if digest.hexdigest() != LAS_DIGEST:
+        if digest.hexdigest() != digest_pin:
             raise ValueError("3DEP return set has changed")
         self.tiles = sorted(self.cache / "laz" / (key + ".laz") for key in required)
 
@@ -220,15 +236,16 @@ class Cloud:
                 yield x[ok], y[ok], z[ok], np.asarray(las.classification)[ok]
 
 
-def relief(cloud, name, destination):
+def relief(cloud, name, destination, *, spec=None, pins=PINS):
     if destination.exists():
-        verified(destination)
+        verified(destination, pins=pins)
         return
-    _, x0, y0, nx, ny = AREAS[name]
+    spec = spec or AREAS[name]
+    _, x0, y0, nx, ny = spec
     gx, gy = (nx + 9) // 10, (ny + 9) // 10
     total, count = np.zeros(gx * gy), np.zeros(gx * gy)
     roof = np.zeros((ny, nx), np.float32)
-    for x, y, z, c in cloud.points(AREAS[name]):
+    for x, y, z, c in cloud.points(spec):
         i = np.clip(((x - x0) / SPACING).astype("i"), 0, nx - 1)
         j = np.clip(((y - y0) / SPACING).astype("i"), 0, ny - 1)
         bare = c == 2
@@ -243,18 +260,22 @@ def relief(cloud, name, destination):
     grade = (total / np.maximum(1, count)).reshape(gy, gx)
     yy, xx = np.indices((gy, gx))
     z = LinearNDInterpolator(np.column_stack([yy[mask], xx[mask]]), grade[mask])(yy, xx)
-    nearest = nd.distance_transform_edt(~mask, return_distances=False, return_indices=True)
+    nearest = nd.distance_transform_edt(
+        ~mask, return_distances=False, return_indices=True
+    )
     floor = nd.gaussian_filter(
         nd.median_filter(np.where(np.isnan(z), grade[tuple(nearest)], z), 3), 1.0
     )
     ys, xs = np.indices((ny, nx), dtype="f")
-    base = nd.map_coordinates(floor, [ys / 10 - 0.45, xs / 10 - 0.45], order=1, mode="nearest")
+    base = nd.map_coordinates(
+        floor, [ys / 10 - 0.45, xs / 10 - 0.45], order=1, mode="nearest"
+    )
     valid = roof > 0
     roof[valid] -= base[valid]
     roof[~valid] = -100
     data = io.BytesIO()
     np.save(data, np.rint(roof * 10).astype("<i2"), allow_pickle=False)
-    publish(destination, data.getvalue())
+    publish(destination, data.getvalue(), pins=pins)
 
 
 def prepare(folder, pbf, fetch=False):

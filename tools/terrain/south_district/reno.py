@@ -6,21 +6,21 @@ already have an independent installer and solar filter in desertrose.blood.
 
 import numpy as np
 import shapely as sh
-from shapely.affinity import rotate
+from shapely.affinity import rotate, translate
 
 from . import grounds, recent
 
 MOTEL, HANGAR = 68, 69
 
 
-def _measure(grid, out, field, roads, outline, limits):
+def _measure(grid, out, field, roads, outline, limits, *, airside=False):
     at, face, e, n = recent.local(grid, outline)
     kind, rise, plan, detail = out[at].T
     # Never complete a fragment across a sheet cut or double an older fit.
     if not grid.inside[at].all() or rise.any():
         return None
     free = (kind == 0) | (kind == grounds.PLANT) | (kind == grounds.PAVED)
-    if grid.name == "corridor":
+    if grid.name == "corridor" or airside:
         # Generic concrete and gravel were classified before these roofs.
         # Keep aprons, equipment, markings and protected taxi paths.
         free |= ((kind == grounds.SLAB) | (kind == grounds.ISLAND)) & (plan == 0)
@@ -116,9 +116,72 @@ def _hangars(grid, out, field, roads):
         recent.insert(out, at, face, HANGAR, heights, skin, accept)
 
 
+def _koval(grid, out, field, roads):
+    # The long hangar and its lower attached strips already belong to
+    # 118369025. Keep the gap south of it and the two narrower shoulders
+    # of the detached white roof. No height inferred from the apron.
+    south = sh.Polygon(
+        [
+            (1378, 1296),
+            (1397.5, 1296.5),
+            (1397.2, 1310),
+            (1395.5, 1310),
+            (1395.5, 1317.5),
+            (1380, 1317.2),
+            (1380, 1309.5),
+            (1377.8, 1309.5),
+        ]
+    )
+    data = _measure(grid, out, field, roads, south, (5.9, 8.0), airside=True)
+    if data is not None:
+        at, face, _, _, heights, accept = data
+        recent.insert(out, at, face, HANGAR, heights, (face >> 4) == 1, accept)
+
+    # Five independent white shade roofs across the parking aisle. Add
+    # 0.7 m to the usual clearance on the two higher roofs to keep the
+    # projected lip at least a metre from the aisle centreline.
+    aisle = translate(grid.ways[241974967][1], -664000, -3995000)
+    for east, north, limits in (
+        (1313.2, 1573.1, (3.4, 4.3)),
+        (1314.1, 1530.2, (3.4, 4.3)),
+        (1316.2, 1471.5, (2.1, 2.9)),
+        (1317.7, 1417, (2.1, 2.9)),
+        (1319.7, 1356, (2.1, 2.9)),
+    ):
+        strip = sh.box(east - 2.85, north - 13.7, east + 2.85, north + 13.7)
+        clearance = 3.6 if north > 1500 else 2.9
+        outline = rotate(strip, 1.6).difference(aisle.buffer(clearance))
+        data = _measure(grid, out, field, roads, outline, limits, airside=True)
+        if data is not None:
+            at, face, _, _, heights, accept = data
+            recent.insert(out, at, face, HANGAR, heights, 0, accept)
+
+
+def _apron(grid, out, roads):
+    # Concrete, not a helipad symbol. The broad material vote already
+    # found much of these slabs but missed worn edges and aircraft gaps.
+    slabs = sh.union_all(
+        [
+            sh.Polygon([(1156, 694), (1176, 700), (1199, 628), (1178.5, 622)]),
+            sh.Polygon([(1210, 716), (1228, 727), (1268, 662), (1249, 651)]),
+            sh.Polygon([(1177, 690), (1216, 707), (1229, 686), (1186, 666)]),
+            sh.Polygon([(1209, 622), (1229, 629), (1239, 596), (1218.5, 590)]),
+            sh.Polygon([(1100, 679), (1111, 679), (1112, 641), (1101, 641)]),
+        ]
+    )
+    footprint = translate(slabs, 664000, 3995000).intersection(grid.ways[183152837][1])
+    at = np.nonzero(grid.mask([footprint]) & grid.inside & ~roads)
+    kind, rise, plan, detail = out[at].T
+    # Protected taxi lanes are blank. Keep them and all detailed markings.
+    missing = (kind == grounds.APRON) & (rise == 0) & (plan == 0) & (detail == 0)
+    out[at[0][missing], at[1][missing], 2] = 1
+
+
 def extend(grid, out, field, roads):
-    """Refine missing roofs once, after base buildings and before sheet emission."""
+    """Refine roofs and apron concrete after base buildings, before sheet emission."""
     if grid.name == "hangar":
         _motels(grid, out, field, roads)
+        _koval(grid, out, field, roads)
     elif grid.name == "corridor":
         _hangars(grid, out, field, roads)
+        _apron(grid, out, roads)

@@ -107,3 +107,62 @@ def finish_halls(m, e, n):
         roof[d < 0.5] = 21
         roof[d < -0.8] = 22
     m[at] = roof
+
+
+def pool_court():
+    """Open patio inside way 502624676, without the Veranda roof and terrace."""
+    from shapely import Polygon
+    from shapely.affinity import translate
+
+    outline = Polygon(
+        [
+            (269, 591),
+            (287, 598),
+            (301, 596),
+            (310, 599),
+            (318, 596),
+            (329, 601),
+            (341, 607),
+            (351, 599),
+            (338, 568),
+            (315, 565),
+            (314, 557),
+            (314, 548),
+            (305, 548),
+            (301, 535),
+            (279, 548),
+        ]
+    )
+    return translate(outline, 664000, 3995000)
+
+
+def courtyard(grid, out, field):
+    from .grounds import PLANT, POOL, PROMENADE
+
+    # Avoid exposing dry concrete where the older roof hid the pool.
+    court = grid.mask([pool_court().intersection(grid.ways[502624676][1])])
+    water = grid.mask([grid.ways[116660352][1]])
+    if np.any(water & ~court):
+        raise ValueError("Four Seasons pool must be within the open patio")
+    free = court & (out[..., 1] == 0)
+    garden = (field.nir > field.red * 1.23) & (field.nir > 78)
+    out[free] = [PROMENADE, 0, 0, 255]
+    out[free & garden] = [PLANT, 0, 3, 255]
+    out[free & water] = [POOL, 0, 0, 255]
+
+
+def beach(m, e, n, hall):
+    # The lazy river roof has three narrow hips about a pale inner well.
+    # The two long casino hips follow the building below the gold wing.
+    if hall:
+        a, b = _axes(e, n, 127.8, 478.8, 1)
+        outer = (a < 10.8) & (b < 16.8)
+        well = (e < 126.1) & (b < 9.3)
+        m[outer & ~well] = 24
+        m[outer & ~well & ((b > 12.0) | (e > 132.1))] = 25
+    else:
+        for cx, cy, width, depth in ((277, 617, 16.6, 7.7), (237, 598, 12.7, 5.1)):
+            a, b = _axes(e, n, cx, cy, 30)
+            hip = (a < width) & (b < depth)
+            m[hip] = 24
+            m[hip & (a - b > width - depth)] = 25

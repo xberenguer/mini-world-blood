@@ -11,7 +11,19 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage as nd
 
-from . import airfield, approach, dewey, grounds, recent, reno, roofs, rvpark
+from . import (
+    airfield,
+    approach,
+    dewey,
+    grounds,
+    paradise,
+    podium,
+    recent,
+    reno,
+    roofs,
+    rvpark,
+    storefront,
+)
 from .grid import AIRFIELD, BAY, SILVER, STAMP, Grid, read_ways, verified
 
 
@@ -48,20 +60,32 @@ def panel(root, block, names, ways, stats):
             )
             raised = np.zeros((*grid.shape, 4), "u1")
         else:
-            raised, footprints = roofs.buildings(grid, field, stats, campus.ways if campus else {})
+            raised, footprints = roofs.buildings(
+                grid, field, stats, campus.ways if campus else {}
+            )
         base = grounds.classify(grid, field, footprints)
         take = raised[..., 0] != 0
         base[take] = raised[take]
+        if name == "bay":
+            podium.courtyard(grid, base, field)
+        if name == "forecourt":
+            paradise.extend(grid, base, field, grounds.controls(grid)[0])
         dewey.campus(grid, base)
         if name == "delta":
             approach.clear(grid, base, grounds.controls(grid)[0])
         if name == "silver":
             recent.veil(grid, base, field)
             rvpark.apply(grid, base, field)
+            storefront.finish(grid, base, field, grounds.controls(grid)[0])
         if name in ("hangar", "corridor"):
             reno.extend(grid, base, field, grounds.controls(grid)[0])
         grid.data[grid.inside] = base[grid.inside]
-        print(name, np.count_nonzero(grid.inside & (base[..., 0] > 0)), "samples", flush=True)
+        print(
+            name,
+            np.count_nonzero(grid.inside & (base[..., 0] > 0)),
+            "samples",
+            flush=True,
+        )
         del grid, field, raised, footprints, base, take
     if campus is not None:
         campus.finish(data, stats)
@@ -88,11 +112,18 @@ def encode(blocks):
 
 def survey(root, destination):
     project = Path(__file__).resolve().parents[3]
-    if any(p.is_symlink() or p.resolve().is_relative_to(project) for p in (root, destination)):
-        raise ValueError("Keep local materials and measured geometry outside the checkout")
+    if any(
+        p.is_symlink() or p.resolve().is_relative_to(project)
+        for p in (root, destination)
+    ):
+        raise ValueError(
+            "Keep local materials and measured geometry outside the checkout"
+        )
     ways = read_ways(root)
     stats = []
-    bay = panel(root, BAY, ("bay", "corridor", "north", "hangar", *AIRFIELD), ways, stats)
+    bay = panel(
+        root, BAY, ("bay", "corridor", "north", "hangar", *AIRFIELD), ways, stats
+    )
     silver = panel(root, SILVER, ("silver",), ways, stats)
     approach.extend(root, ways, bay, silver, stats, observations)
     data = encode([bay, silver])
@@ -105,6 +136,8 @@ def survey(root, destination):
         raise ValueError("Incomplete building fit")
     for c, m in [
         (roofs.STORE, 8),
+        (roofs.RESIDENTIAL, 20),
+        (roofs.RESIDENTIAL, 21),
         (roofs.CONVENTION, 4),
         (roofs.CONVENTION, 5),
         (roofs.BAY, 0),

@@ -55,7 +55,7 @@ def silver(grid, out, blocked, buildings, z):
         ]
     )
     spine = grid.mask([median.buffer(0.61, cap_style="flat")])
-    garden = spine & ~blocked & ~buildings & (z < 2) & ((k == PROMENADE) | (k == 0))
+    garden = spine & ~blocked & ~buildings & ((k == PROMENADE) | (k == 0))
     out[garden] = [PLANT, 0, 1, 0]
     # Rotate the short row against the store. Other rows retain the long
     # axis. The 2.78 m dash spacing is a paint aggregate, not a stall count.

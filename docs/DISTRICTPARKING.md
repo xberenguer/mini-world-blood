@@ -16,7 +16,7 @@ first would discard registration and the brush positions.
   in the checked [CNP1](CANOPY.md) and reject any additional mark in the
   enclosing rectangle plus one half-sample on every side.
 * Require four plain LOT quarters per touched source pixel, each with
-  zero rise, plan 6 and detail 0. A single aisle or mixed edge rejects
+  zero rise, plan 6 and detail 0, except for the Bass Pro case below. A single aisle or mixed edge rejects
   the whole brush. Require full day and night coverage, a grade receiver,
   no face and the exact projected plain lot day color. Skip the shared
   block collar, the active SilverSite rectangle and the padded bounds of
@@ -31,6 +31,16 @@ first would discard registration and the brush positions.
   the shared renderer. The sparse list of bit addresses expires at
   installation. Missing or mismatched companions leave the existing
   fallback in control.
+
+## Bass Pro Shops
+
+On lot 196508109 check all four quarters against seven banks between
+the mapped aisles, north of the rotated short row. Compare each against
+its own computed paint and retain stripe contrast. Reject the access
+lanes and cross drive. Ten isolated existing brushes survive across 22
+day samples in the revised survey. These marks have no individual fleet
+information. [Coverage checks](../src/districtparktests.blood) include
+the two different row accents. Inspect pan (4230,3770) at `1783192525000`.
 
 ## Review
 

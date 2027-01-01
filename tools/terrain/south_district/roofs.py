@@ -17,8 +17,18 @@ VACANT = 40
 T1, ABC, DELTA, T3, GARAGE1, GARAGE3, TOWER, FREIGHT, DOME = range(41, 50)
 # These eight outlines have man_made=storage_tank, without building tags.
 # The north service yard is just outside the mapped aerodrome polygon.
-T1_TANKS = (172577641, 172577643, 172577649, 172577650, 172577653, 172577658, 172577659, 172577662)
+T1_TANKS = (
+    172577641,
+    172577643,
+    172577649,
+    172577650,
+    172577653,
+    172577658,
+    172577659,
+    172577662,
+)
 OASIS = 51
+ONYX = 1243659015
 FAMILY = {
     **dict.fromkeys(T1_TANKS, TANK),
     543168097: T1,
@@ -115,7 +125,7 @@ FAMILY = {
     364846554: PORCH,
     364846555: CLUB,
     364846557: CLUB,
-    1243659015: SHED,
+    ONYX: RESIDENTIAL,
     463885982: SHED,
 }
 # Both recent work sites and separate registered surfaces. Never restore
@@ -201,7 +211,14 @@ def family(key, tags):
         return TANK
     if tags.get("tourism") in ("hotel", "motel") or kind in ("hotel", "motel"):
         return HOTEL
-    if kind in ("house", "detached", "terrace", "semidetached_house", "apartments", "residential"):
+    if kind in (
+        "house",
+        "detached",
+        "terrace",
+        "semidetached_house",
+        "apartments",
+        "residential",
+    ):
         return RESIDENTIAL
     if kind in ("industrial", "warehouse") or 1266403153 <= key <= 1266403155:
         return SHED
@@ -244,7 +261,9 @@ def fill(z, usable):
     """Nearest observed return at voids, then remove isolated edge spikes."""
     if usable.all():
         return z
-    index = nd.distance_transform_edt(~usable, return_distances=False, return_indices=True)
+    index = nd.distance_transform_edt(
+        ~usable, return_distances=False, return_indices=True
+    )
     return z[tuple(index)]
 
 
@@ -255,7 +274,9 @@ def normal(footprint):
     distance = inside - nd.distance_transform_edt(~footprint)
     smooth = nd.gaussian_filter(distance, 1.65)
     dv, du = np.gradient(smooth)
-    direction = np.arctan2(0.267761 * du + 0.195327 * dv, -0.277079 * du + 0.186376 * dv)
+    direction = np.arctan2(
+        0.267761 * du + 0.195327 * dv, -0.277079 * du + 0.186376 * dv
+    )
     return (np.rint(direction * (8 / np.pi)).astype("i") % 16), inside
 
 
@@ -319,6 +340,8 @@ def materials(kind, heights, c, edge, e, n):
     m[(edge <= 1.04) & (m != 6) & (m != 8)] = 1
     if kind == CONVENTION:
         podium.finish_halls(m, e, n)
+    if kind in (CONVENTION, PODIUM):
+        podium.beach(m, e, n, kind == CONVENTION)
     return m
 
 
@@ -328,6 +351,9 @@ def buildings(grid, field, stats, reserved=()):
     for key, (tags, p) in grid.ways.items():
         if not ("building" in tags or key in FAMILY) or p.area < 25:
             continue
+        if key == 502624676:
+            # Cut the open court before ownership, height fitting and normals.
+            p = p.difference(podium.pool_court())
         blocked.append(p.buffer(1.3))
         if (
             key in EXCLUDE
@@ -354,7 +380,10 @@ def buildings(grid, field, stats, reserved=()):
             and kind == RETAIL
             and tags.get("building") == "yes"
             and p.area < 510
-            and (p.centroid.y > 3995450 or (p.centroid.x > 668402 and p.centroid.y > 3995170))
+            and (
+                p.centroid.y > 3995450
+                or (p.centroid.x > 668402 and p.centroid.y > 3995170)
+            )
         ):
             # Homes north of the airport access road. Generic outlines in
             # this district have no evidence for retail bay illumination.
@@ -385,6 +414,10 @@ def buildings(grid, field, stats, reserved=()):
             continue
         z = field.height[box]
         lo, hi = RANGE.get(kind, (2.5, 15))
+        if key == ONYX:
+            # Keep the entire measured slab, above the normal house ceiling.
+            # No change to the lower houses beside the LAS approach.
+            lo, hi = 3, 26
         good = cover & grid.mask_valid[box] & (z >= lo) & (z <= hi)
         if np.count_nonzero(good) < max(4, cover.sum() * 0.36):
             continue
@@ -399,6 +432,22 @@ def buildings(grid, field, stats, reserved=()):
             h = nd.grey_closing(h, size=(3, 3))
         c = (field.red[box], field.green[box], field.blue[box])
         surf = materials(kind, h, c, edge, *grid.coords(box))
+        if key == 399554454:
+            # Warm white roof above the beach and the two stepped arcs.
+            e, n = grid.coords(box)
+            radius = np.hypot(e - 230, n - 541)
+            surf[:] = 26
+            surf[(radius > 46) & (radius < 55)] = 27
+            surf[edge < 1.1] = 28
+        if key == ONYX:
+            # The long flat membrane has a return along the lower east wing
+            # and a thin line of equipment along the main crest. Treat the
+            # complete apartment as one footprint, including its recesses.
+            e, n = grid.coords(box)
+            dx = e + 0.039 * (n - 1388) - 1062.5
+            surf[:] = 20
+            surf[(np.abs(dx) < 1.4) & (n > 1324) & (n < 1441)] = 22
+            surf[edge < 1.42] = 21
         if kind == HYATT:
             # The returns fall 4–6 m east of the registered way. Transfer
             # the lateral profile onto its outline, retaining its grade and
@@ -421,7 +470,9 @@ def buildings(grid, field, stats, reserved=()):
         face = axis | (np.minimum(15, np.rint(edge)).astype("i") << 4)
         rise = np.rint(h * 0.55).clip(1, 96).astype("u1")
         region = out[box]
-        region[cover] = np.stack([np.full_like(rise, kind), rise, surf, face], -1)[cover]
+        region[cover] = np.stack([np.full_like(rise, kind), rise, surf, face], -1)[
+            cover
+        ]
         stats.append(
             {
                 "key": key,

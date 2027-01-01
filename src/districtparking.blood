@@ -31,22 +31,49 @@ priv fn district_parking_triplet(cover:[u8],x:i32,y:i32,mut bits:[u32])->bool {
     count==3
 }
 
-// Recompute the four plain LOT 6 quarters only under a complete brush.
-// A different projected colour (including an earlier pass) vetoes it.
-priv fn district_parking_plain(x:i32,y:i32)->u32 {
+// Bass Pro, OSM 196508109. Seven long banks between the eight aisles
+// 573692626 through 573692610, west to east. Project each quarter onto
+// the aisle normal at N -130 m. Leave at least 3.65 m at that station
+// either side of each axis, beyond the SDT1 aisle cut. Restrict to the
+// occupied northern band in NAIP 126221, clear of the short rotated row.
+priv fn district_parking_bank(u:i32,v:i32)->bool {
+    if v<=3600 {return false}
+    let p=district_metres(u,v)
+    if p.y< -153.0 || p.y> -106.0 {return false}
+    let e=p.x+0.020*(p.y+130.0)
+    (e>= -320.0 && e<= -308.2) || (e>= -300.8 && e<= -287.5) ||
+        (e>= -280.1 && e<= -270.3) || (e>= -262.9 && e<= -250.4) ||
+        (e>= -243.0 && e<= -233.4) || (e>= -226.0 && e<= -212.3) ||
+        (e>= -204.9 && e<= -194.1)
+}
+
+// Recompute the projected colour and, for the store, the signed row
+// paint. district_bays adds the same offset to all three channels.
+// Subtract the rounded means so even a mixed stripe keeps its contrast.
+priv fn district_parking_surface(x:i32,y:i32,row:i32)->(u32,i32) {
     let r=0u32
     let g=0u32
     let b=0u32
+    let bare=0i32
     for i in 0i32..4 {
-        let rgb=district_ground(1,6,0,2*x+i%2,2*y+i/2,0).day
+        let u=2*x+i%2
+        let v=2*y+i/2
+        let rgb=district_ground(1,row,0,u,v,0).day
         r+=(rgb>>16)&255
         g+=(rgb>>8)&255
         b+=rgb&255
+        if row==1 {bare+=(rgb&255).to_i32()-district_bays(district_metres(u,v),1,false)}
     }
-    district_mean(r,g,b,4)
+    let day=district_mean(r,g,b,4)
+    let stripe=if row==1 {(day&255).to_i32()-(bare+2)/4} else {0}
+    (day,stripe)
 }
 
-priv fn district_parking_clear(b:DistrictBlock,plan:[u8],sun:[u8],x:i32,y:i32)->bool {
+priv fn district_parking_plain(x:i32,y:i32)->u32 {
+    district_parking_surface(x,y,6).0
+}
+
+priv fn district_parking_clear(b:DistrictBlock,plan:[u8],sun:[u8],x:i32,y:i32,lot:u32)->bool {
     let k=(y*b.w+x).to_u64()
     let a=b.x+x
     let c=b.y+y
@@ -54,11 +81,13 @@ priv fn district_parking_clear(b:DistrictBlock,plan:[u8],sun:[u8],x:i32,y:i32)->
             (sun[district_sun_index(a,c)+1]&district_sun_bit(a,c))==0 {return false}
     let stride=8*b.w.to_u64()
     let base=2*stride*y.to_u64()+8*x.to_u64()
-    for offset in [0u64,4,stride,stride+4] {
-        // kind 1, rise 0, plan 6, detail 0. Even one aisle tap vetoes.
-        if std.bytes.load_u32_le(plan,base+offset)!=0x00060001 {return false}
+    for i in 0i32..4 {
+        let offset=stride*(i/2).to_u64()+4*(i%2).to_u64()
+        // One aisle, island or different plan vetoes the whole brush.
+        if std.bytes.load_u32_le(plan,base+offset)!=lot {return false}
+        if lot==0x00010001 && !district_parking_bank(2*a+i%2,2*c+i/2) {return false}
     }
-    b.day[k]==district_parking_plain(a,c)
+    true
 }
 
 // The neutral plate already averages its four quarters. Blend each
@@ -73,6 +102,8 @@ priv fn district_parking_paint(mut b:DistrictBlock,plan:[u8],sun:[u8],
     if first<DISTRICT_Y+DISTRICT_H && last>=VILLAGE_Y {return false}
     if b.lodge && 2*b.x+u+2>=SILVER_X && 2*b.x+u<SILVER_X+SILVER_W &&
             2*b.y+v+1>=SILVER_Y && 2*b.y+v<SILVER_Y+SILVER_H {return false}
+    let lot=std.bytes.load_u32_le(plan,4*(v*2*b.w+u).to_u64())
+    if lot!=0x00060001 && lot!=0x00010001 {return false}
     let keys=[0u64;3]
     let paint=[0u32;3]
     for i in 0i32..3 {
@@ -82,12 +113,17 @@ priv fn district_parking_paint(mut b:DistrictBlock,plan:[u8],sun:[u8],
         let n=i.to_u64()
         keys[n]=k
         if n>0 && k==keys[n-1] {continue}
-        if !district_parking_clear(b,plan,sun,x,y) {return false}
+        if !district_parking_clear(b,plan,sun,x,y,lot) {return false}
         let a=b.x+x
         let c=b.y+y
+        let surface=if lot==0x00010001 {district_parking_surface(a,c,1)}
+            else {(district_parking_plain(a,c),0i32)}
+        if b.day[k]!=surface.0 {return false}
         let old=if c<MAP_H && a<MAP_RIGHT {light[(c*MAP_W+a-MAP_LEFT).to_u64()]}
             else {std.bytes.load_u32_le(valley,32+3*site_offset(a,c,1))}
-        paint[n]=0x04000000|twilight(old,b.day[k],160)
+        // Add the same surveyed stripe to both sides of the day blend.
+        let ink=if surface.1==0 {old} else {tint(old,surface.1)}
+        paint[n]=0x04000000|twilight(ink,b.day[k],160)
     }
     for i in 0u64..3 {
         if paint[i]!=0 {b.day[keys[i]]=paint[i]}
@@ -129,7 +165,8 @@ priv fn district_parking_block(mut b:DistrictBlock,plan:[u8],sun:[u8],light:[u32
                     let u=lane+bit
                     if u<0 || u+2>=2*b.w || (cover[at]&(1u8<<bit.to_u8()))==0 {continue}
                     let p=4*(v*2*b.w+u).to_u64()
-                    if std.bytes.load_u32_le(plan,p)!=0x00060001 {continue}
+                    let lot=std.bytes.load_u32_le(plan,p)
+                    if lot!=0x00060001 && lot!=0x00010001 {continue}
                     let bits=[0u32;3]
                     if district_parking_triplet(cover,left+u,top+v,mut bits) &&
                             !district_parking_reserved(rows,b.x+u/2,b.y+v/2) &&

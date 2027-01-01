@@ -159,6 +159,22 @@ and garden. There is no implied live record of parked RVs. Use the
 Dean Martin. Continue to treat seasonal events, tenancies, temporary wraps,
 individual stall use and undocumented roof markers as unverified.
 
+## Second pass on January 1
+
+A mapped podium had filled the courtyard over the Four Seasons pool.
+The cut restores the ground receiver and retires only the fully covered
+old solar cells. Separate the Moorea ribs and the two small sage roofs
+from the pale decking. Farther north, Onyx has a roof spine, a rim and
+a recessed pool. See the measured [Koval and west apron](RENO-ROOFS.md)
+and [Paradise](LAS-PARADISE.md) changes.
+
+At Silverton, the [store porch](BASSFORECOURT.md) drops below the Bass Pro
+gables. The bridge, pools and planted island have independent materials.
+The corrected lot meets the Hyatt edge. The [parking check](DISTRICTPARKING.md)
+retains isolated car marks in the northern bank. Two independent builds
+of the updated survey produced the same SHA-256. Older release checks
+below apply to the first pass, whose payload CRC was `97c61b87`.
+
 ## Local preparation
 
 Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
@@ -187,9 +203,9 @@ outline or part IDs and 684 LAS entries. An ID may be a building part,
 a canopy or a tank. Supplemental roofs are excluded from that count.
 The two display blocks begin at (1024,112) and (1632,1520). A shared
 32-row band contains identical geometry. Only one copy writes receivers
-at each latitude. The 92,639,296-byte SDT1 file has CRC32C `97c61b87`
+at each latitude. The 92,639,296-byte SDT1 file has CRC32C `f009e1dc`
 over the payload. The complete SHA-256 is
-`3e594283d3cb35abbab1f284a71d7162d2771878be7f25af55d6a8e35233c22c`.
+`b1b0f05bd60e95bbc9eabd8b4c6d34479b48784cd7bb0dc7bc99112915a80cc4`.
 The detailed subsets over the gold towers and store refine two of the
 24 working windows. Keep the input pins and projector in sync.
 
@@ -200,7 +216,7 @@ finish before the shared solar sweep. Regional exposures use separate
 4, 8 and 16 sample reductions of the same covered area. Missing data
 falls back to the registered survey. No browser download is required.
 
-## Verification on January 1, 2027 UTC
+## First pass verification on January 1, 2027 UTC
 
 An independent rebuild from the pinned inputs reproduced the file byte
 for byte. The Linux ARM64 suite passed all 4,075 executed tests. Seven

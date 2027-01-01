@@ -7,9 +7,21 @@ from .grid import AIRFIELD
 
 # Ground kinds 1..13. The two upright families below 16 are distinct from
 # roofs and use their own caster and open-sided wall handling in Blood.
-LOT, SLAB, PROMENADE, SAND, PLANT, POOL, APRON, SERVICE, EARTH, WORK, PAVED, ISLAND, RETAIN = range(
-    1, 14
-)
+(
+    LOT,
+    SLAB,
+    PROMENADE,
+    SAND,
+    PLANT,
+    POOL,
+    APRON,
+    SERVICE,
+    EARTH,
+    WORK,
+    PAVED,
+    ISLAND,
+    RETAIN,
+) = range(1, 14)
 COLUMN, PYLON = 14, 15
 
 # Reject lanes, rail, public crossings and water. Never generate lane
@@ -37,7 +49,9 @@ CLOSED = {698245953, 1357845889}
 
 
 def controls(grid):
-    roads, water, keep, paving, air, taxi, runway, lots, brown, campus = ([] for _ in range(10))
+    roads, water, keep, paving, air, taxi, runway, lots, brown, campus = (
+        [] for _ in range(10)
+    )
     for key, (t, p) in grid.ways.items():
         road = t.get("highway")
         if road and t.get("tunnel") != "yes" and t.get("layer", "0") != "-1":
@@ -230,7 +244,12 @@ def classify(grid, field, buildings):
             out[use] = fresh[use]
     # Near-IR breaks the ambiguity between warm pavement and foliage.
     vegetation = (
-        (ir > r * 1.33) & (ir >= r + 27) & (g > b + 5) & (r < 160) & (h < 15) & (g >= r - 14)
+        (ir > r * 1.33)
+        & (ir >= r + 27)
+        & (g > b + 5)
+        & (r < 160)
+        & (h < 15)
+        & (g >= r - 14)
     )
     growth = (
         (nd.uniform_filter(vegetation.astype("f"), 3) > 0.44)
@@ -246,6 +265,13 @@ def classify(grid, field, buildings):
         frontage.silver(grid, out, blocked, buildings, h)
     if grid.name in ("bay", "north"):
         frontage.east_strip(grid, out, blocked, buildings)
+    if grid.name == "hangar":
+        # The Onyx pool south of the apartment. The short north inlet
+        # stops before the building and the deck remains clear of Reno.
+        pool = ((e > 1060.9) & (e < 1074.7) & (n > 1307.6) & (n < 1311.3)) | (
+            (e > 1063.9) & (e < 1066.4) & (n > 1311.0) & (n < 1313.1)
+        )
+        out[pool] = [POOL, 0, 0, 0]
     aprons.fill(grid, out, blocked, buildings)
     out[(blocked & (kind != RETAIN)) | buildings] = 0
     if grid.name == "silver":
