@@ -211,3 +211,49 @@ class DistrictTests(unittest.TestCase):
             self.assertGreater(rgb[1].mean(), rgb[0].mean())
             self.assertGreater(rgb[2].mean(), rgb[3].mean())
             self.assertTrue(((rgb > 60) & (rgb < 235)).all())
+
+
+class DiamondTests(unittest.TestCase):
+    """Synthetic colour tests for the daylight field classifier."""
+
+    def test_clay_needs_a_connected_region_inside_the_field(self):
+        from shapely import box as rectangle
+
+        from .ballfields import _surface
+
+        rgb = np.full((40, 40, 3), [80, 120, 60], dtype="i2")
+        ir = np.full((40, 40), 180, dtype="i2")
+        rgb[4:16, 4:16] = [185, 100, 65]
+        rgb[24:27, 24:27] = [185, 100, 65]
+        rgb[:, 38:] = [185, 100, 65]
+        spec = {"region": [1000, 2000, 40, 40, 1]}
+        field = rectangle(1001, 2001, 1037, 2039)
+        label, *_ = _surface(field, spec, [rgb, ir], 27574811)
+        self.assertEqual(int(np.count_nonzero(label == 3)), 144)
+        self.assertFalse(label[:, 37:].any())
+        self.assertEqual(label[25, 25], 1)
+        with self.assertRaises(ValueError):
+            _surface(rectangle(900, 1900, 1100, 2100), spec, [rgb, ir], 27574811)
+
+    def test_charcoal_turf_is_specific_to_the_correct_site(self):
+        from shapely import box as rectangle
+
+        from .ballfields import _surface
+
+        rgb = np.full((24, 24, 3), [50, 68, 53], dtype="i2")
+        ir = np.full((24, 24), 120, dtype="i2")
+        rgb[4:14, 4:14] = [58, 53, 59]
+        args = (rectangle(0, 0, 24, 24), {"region": [0, 0, 24, 24, 1]}, [rgb, ir])
+        field = _surface(*args, 718177814)[0]
+        self.assertEqual(int(np.count_nonzero(field == 3)), 100)
+        for key in (718177812, 27574811):
+            self.assertFalse((_surface(*args, key)[0] == 3).any())
+
+    def test_no_survey_coverage_cannot_colour_an_adjacent_site(self):
+        from .ballfields import _mix
+
+        x = np.array([-4867, -4868])
+        y = np.array([1998, 1999])
+        label = np.ones((6, 6), dtype="u1")
+        _, alpha = _mix((label, 0, 0, 0.6), x, y, 27574811)
+        self.assertFalse(alpha.any())

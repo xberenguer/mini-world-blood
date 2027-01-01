@@ -58,6 +58,9 @@ SECTIONS = (
     "unlvcourts",
     "echo1055",
     "apronstudy",
+    "airfront",
+    "westparks",
+    "ballfields",
 )
 
 

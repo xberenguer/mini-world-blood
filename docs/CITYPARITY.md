@@ -363,6 +363,10 @@ The ranges below assign every numbered entry in the [184-scene guide](EVENTS.md)
 
 Las Vegas joins 105 measured residential roofs across the east illustration boundary. The Club 36 steps and three arena lots retain their separate vehicle paths and night exposure. Echo 1055 has a two-level solar footprint. Repeat the join, coverage and shadow checks at fields 128 and 224 through day, dusk and night. Watch arrivals as well as empty paving. Los Angeles and future cities need their own building outlines, vertical measurements and lot surveys. Keep those sites open until verified against local evidence. The east illustration span belongs only to the Vegas plate.
 
+### [Airside roofs and playing surfaces](DISTRICTS.md#concourse-d-and-valley-playing-fields)
+
+Repeat the review of curved roof sections and the distinction between infields, warning tracks and worn turf in each city. Verify the outlines at both zoom levels, including at the edge of a survey. Keep moving aircraft, shadows, event vehicles and night fixtures independent of daytime material changes. The Las Vegas calibration covers Concourse D and 20 additional diamonds. Los Angeles needs separate local imagery and flight tests for equivalent places.
+
 ## Release record
 
 ### Reported views to retain

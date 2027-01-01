@@ -109,6 +109,24 @@ December 2026 Overture Buildings and © OpenStreetMap contributors supply the ou
 
 For the incremental step after Kelch, build `club36 monterey unlvcourts echo1055` in order. Supply the checked KLAS survey for Club 36, the Harmon extracts for the other three, and the matching h0 colour, near-infrared and height panels for Monterey. Keep the South Ranch companion input. The new daytime records must be clear of existing addresses. The east wing reads only the measured Harmon spans when the lighting cache changes. The other roofs use the regional pass. Retain the accompanying city relief and ranch checksums.
 
+## Concourse D and valley playing fields
+
+| Pan at field 128 | Daylight check |
+| --- | --- |
+| 4064, 420 | The cross at [Concourse D](https://www.openstreetmap.org/way/143887543) has a light roof, six blue-grey barrel sections, two fan-shaped ends and a skylight. Watch aircraft pass the tips. |
+| −4128, 2902 | Spring Valley High has two diamonds, eight tennis courts and six basketball courts. Follow the change from green courts to grey slabs. |
+| −11290, 3078 | The four Palo Verde fields turn in different directions. The largest has a separate infield arc and pitching mound. |
+| −8910, −932 and −5142, 684 | Compare the two fields near Veterans Stadium with the more worn pair in the Cameron panel. |
+| 1287, 5075 and 6849, 4404 | Two pale infields near Blue Diamond and three distinct arcs at Silverado Ranch. |
+| −2080, 10 and −4843, −300 | Two fields in the Chinatown panel and a small worn field near Charleston. |
+| −4900, 6574 | The two Fertitta infields have different colours. The outer track is red even where the inner arc is charcoal. |
+
+### Coverage
+
+The [airport survey](../tools/terrain/premises/airfront.py) measures roof sections against the 16 May 2024 USDA NAIP panel, a September 2025 overhead check and Clark B22 heights. It keeps the original vertical relief, terminal edges, ramp tower and lighting. For [Spring Valley](../tools/terrain/premises/westparks.py) and [18 further baseball and softball fields](../tools/terrain/premises/ballfields.py), the source is the pinned district archive. Each reviewed OpenStreetMap way has its own outline. Connected regions in the colour and infrared panels determine soil, worn vegetation and playing surfaces. The palettes are estimates. Isolated specks, parked vehicles and overhead shadows have no place in the material pass. Unreviewed diamonds remain open.
+
+An incremental build after Harmon takes `airfront westparks ballfields`. Provide the existing KLAS survey root for the first stage and the checked district panel directory for both sports passes. Keep the South Ranch input available to refresh its companion checksum. Verify all three lighting conditions at fields 128 and 224, including a replay over the airport. The new material records have zero night colour and reuse the underlying illuminated surfaces at night.
+
 ## Rebuilding a private survey
 
 Use a previously verified city and rim pair, the matching original terrain and an independent output directory. The [builder](../tools/terrain/premises/blocks.py) lists the survey stages in paint order. Each stage reads its named directory under the local input root. The district, valley, plaza, Prologis, Losee, southwest and Jones stages share the registered district archive. The two Centennial stages share their plan folder. The [input digests](../tools/terrain/premises/districts.txt) identify the precise observations without distributing the inputs.
