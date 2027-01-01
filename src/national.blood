@@ -1,0 +1,110 @@
+namespace projector
+
+// Las Vegas National, relation 1823532. See docs/NATIONAL.md. The neutral
+// day material lives in North. Sparse seasonal weights use the same local
+// date, sky and receiver order as the rest of the survey.
+const NATIONAL_LEFT:i32=1536
+const NATIONAL_TOP:i32= -752
+const NATIONAL_W:i32=464
+const NATIONAL_H:i32=416
+const NATIONAL_TEXELS:u64=116*104
+const NATIONAL_COUNT:u64=30365
+const NATIONAL_ROWS:u64=417
+const NATIONAL_PAD:u64=0x200020002000
+
+struct NationalGround {
+    // 417 row ends followed by (local x << 8) | seasonal weights.
+    rows:Vec<u32>=Vec.filled(0,0u32)
+    // Biased 16-bit B,R,G differences for the registered 4x daylight.
+    change:Vec<u64>=Vec.filled(0,0u64)
+}
+
+// The range has extensive worn patches. The mapped fairways retain a
+// larger maintained share even at low vigour. These are estimates in
+// quarters of each covered tap, not local overseeding observations.
+priv fn national_cut(range:bool,vigour:u32)->u32 {
+    if range {return if vigour==0 {0u32} else if vigour==3 {2} else {1}}
+    if vigour==0 {3u32} else {4}
+}
+
+priv fn national_grass(u:i32,v:i32,fine:i32,cut:u32,vigour:u32)->u32 {
+    // Retain some of the valley's broad grain and soften its fine contrast.
+    // Neither the brightness nor the shape of a photographic shadow is ink.
+    let fair=valley_paint(.Fairway,u,v)
+    let rough=valley_paint(.Rough,u,v)
+    let material=twilight(fair,rough,cut*64)
+    let base=twilight(0x648c44,0x758348,cut*64)
+    let shift=((material&255).to_i32()-(base&255).to_i32()+fine)*2/3
+    let dry=2-vigour.to_i32()
+    rgb_lamp((base>>16).to_i32()+shift+2*dry,((base>>8)&255).to_i32()+shift-dry,
+        (base&255).to_i32()+shift)
+}
+
+// TL, TR, BL, BR. Every prior lawn tap belongs to a replacement mask.
+// The remaining taps are exact earth, including at mixed lawn edges.
+// Grade once after the same vertical then horizontal average as the bake.
+priv fn national_paint(a:u32,b:u32)->(u32,u32) {
+    let k=(a&0xffffff).to_i32()
+    let x=k%NORTH_COLS
+    let y=k/NORTH_COLS
+    let f=(a>>24)&15
+    let r=a>>28
+    let vigour=b>>30
+    let share=national_cut(b&0x20000000!=0,vigour)
+    let taps=[0u32;4]
+    let count=0u32
+    let weights=0u32
+    for j in 0u64..4 {
+        let u=2*x+j.to_i32()%2
+        let v=2*y+j.to_i32()/2
+        let bit=1u32<<j.to_u32()
+        let seed=grain(u,v)
+        if (f|r)&bit==0 {
+            taps[j]=tint(0xd2b59e,grain(x,y)%12+seed%16+grain(u/19,v/11)%7-16)
+        } else {
+            let cut=if f&bit!=0 {share} else {0u32}
+            taps[j]=national_grass(u,v,seed%17-8,cut,vigour)
+            count+=1
+            weights+=cut
+        }
+    }
+    let c=day_grade(avg(avg(taps[0],taps[2]),avg(taps[1],taps[3])))
+    (c,(count<<5)|weights)
+}
+
+// Weights sum to four per changed quarter. Preserve untreated soil even
+// when only one tap of a native cell changes. The supplied palette is
+// already weighted by the daylight channels (full daylight for RGD2).
+@inline
+priv fn national_ink(code:u32,ink:[GrowingInk])->GrowingInk {
+    let f=(code&31).to_i32()
+    let r=(code>>5).to_i32()*4-f
+    let a=ink[GROW_FAIR.to_u64()]
+    let b=ink[GROW_ROUGH.to_u64()]
+    if f==16 {return a}
+    if r==16 {return b}
+    GrowingInk{r:(f*a.r+r*b.r)/16,g:(f*a.g+r*b.g)/16,b:(f*a.b+r*b.b)/16}
+}
+
+fn national_row(mut dst:[u32],x:i32,y:i32,site:NationalGround,ink:[GrowingInk]) {
+    if site.rows.len()<NATIONAL_ROWS || y<NATIONAL_TOP || y>=NATIONAL_TOP+NATIONAL_H ||
+            ink.len()<=GROW_ROUGH.to_u64() || dst.len()==0 {return}
+    let row=(y-NATIONAL_TOP).to_u64()
+    let left=x-NATIONAL_LEFT
+    let end=left+dst.len().to_i32()
+    let first=site.rows[row].to_u64()
+    let stop=site.rows[row+1].to_u64()
+    if first==stop || (site.rows[first]>>8).to_i32()>=end || (site.rows[stop-1]>>8).to_i32()<left {return}
+    let last=stop
+    while first<last {
+        let mid=(first+last)/2
+        if (site.rows[mid]>>8).to_i32()<left {first=mid+1} else {last=mid}
+    }
+    for i in first..stop {
+        let word=site.rows[i]
+        let col=(word>>8).to_i32()
+        if col>=end {break}
+        let p=(col-left).to_u64()
+        dst[p]=growing_shift(dst[p],national_ink(word&255,ink))
+    }
+}

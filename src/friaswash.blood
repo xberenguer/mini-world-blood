@@ -1,0 +1,147 @@
+namespace projector
+
+// Flamingo Wash between Jones and Charlie Frias Park. The December
+// South sheet kept a pond where the adjoining Valley sheet read an
+// intermittent stream. No other water is selected by colour or by name.
+const FRIAS_STAMP:u64=1798320081
+const FRIAS_COUNT:u64=1503
+
+// Fresh OSM imports. Wait for all tags and a closed surface. In
+// particular, a seasonal pond or a stream centreline has no such bed.
+struct StreamTags {water:bool=false,stream:bool=false,intermittent:bool=false}
+
+fn stream_tag(mut t:StreamTags,key:str,value:str) {
+    if key=="natural" {t.water=value=="water"}
+    if key=="water" {t.stream=value=="stream"}
+    if key=="intermittent" {t.intermittent=value=="yes"}
+}
+
+fn stream_land(mut w:MapWay,t:StreamTags) {
+    if w.kind==.Pond && w.closed && w.layer==0 && !w.enclosed && !w.viaduct &&
+            t.water && t.stream && t.intermittent {
+        w.kind=.Sand
+        w.land=.Wash
+    }
+}
+
+// Source coordinates for the lower Valley band include its 128-sample
+// bake margin. Continue that grain through the last South half-row.
+priv fn frias_bed(u:i32,v:i32)->u32 {
+    let x=u+2*(MAP_LEFT-NORTH_LEFT+128)
+    let y=v-2*(MAP_H-128)
+    tint(valley_paint(.Wash,x,y),grain(x,y)%17-8)
+}
+
+priv fn frias_bank(code:u32,u:i32,v:i32)->u32 {
+    let seed=grain(u,v)
+    if code==4 {
+        return tint(0xd2b59e,grain(u/2,v/2)%12+seed%16+grain(u/19,v/11)%7-16)
+    }
+    if code==3 {
+        let lawn=area_base(MapWay{kind:.Lawn,id:27503738})
+        return tint(lawn,grain(u/4,v/3)%29-14+seed%17-8)
+    }
+    let id=if code==1 {144461368u64} else {847804476u64}
+    tint(area_base(MapWay{kind:.Block,id:id}),seed%17-8)
+}
+
+priv fn frias_mean(c:[u32])->u32 {avg(avg(c[0],c[2]),avg(c[1],c[3]))}
+
+// Reconstruct the old and new colours before map_project's two rounded
+// averages. Identical bank taps are present on both sides of the change.
+// A zero third result keeps every mixed or illuminated night sample.
+priv fn frias_taps(x:i32,y:i32,code:u32)->(u32,u32,u32) {
+    let wet=[0u32;4]
+    let dry=[0u32;4]
+    let quiet=[0u32;4]
+    let material=water_material(MapWay{kind:.Pond,id:1460865483})
+    for i in 0u64..4 {
+        let u=2*(x-MAP_LEFT)+i.to_i32()%2
+        let v=2*y+i.to_i32()/2
+        let bank=(code>>(3*i.to_u32()))&7
+        if bank==0 {
+            let pond=tint(material,grain(u,v)%17-8)|(material&0xff000000)
+            wet[i]=water_day(pond)
+            dry[i]=frias_bed(u,v)
+            let l=luma(pond)
+            quiet[i]=rgb_lamp(4+l/24,9+l/13,14+l/8)
+        } else {
+            wet[i]=frias_bank(bank,u,v)
+            dry[i]=wet[i]
+        }
+    }
+    (day_grade(frias_mean(wet)),day_grade(frias_mean(dry)),if code==0 {frias_mean(quiet)} else {0u32})
+}
+
+@derive(Copy)
+struct FriasChange {k:u64,wet:u32,dry:u32,night:u32,ambient:u32}
+
+// The night plate holds raw RGB. Suppress synthetic edge lamps by
+// giving dusk_sample the same luminance on both sides of this tap.
+priv fn frias_change(x:i32,y:i32,code:u32,night:u32,zone:i32,installed:bool)->FriasChange {
+    let t=frias_taps(x,y,code)
+    let change=FriasChange{k:(y*MAP_W+x-MAP_LEFT).to_u64(),wet:t.0,dry:t.1,night:night,ambient:night}
+    if t.2!=0 {
+        let l=luma(t.1)
+        let ambient=dusk_sample(t.1,l,l,x,y,zone)
+        if night==(if installed {ambient} else {t.2}) {
+            change.night=t.2
+            change.ambient=ambient
+        }
+    }
+    change
+}
+
+// Preflight both directions. The overview can recover the exact deltas
+// from the installed pair without retaining another copy of either map.
+// Both hashes include each position and the material of all four taps.
+@overflow(wrap)
+priv fn frias_hash(h:u64,c:FriasChange,code:u32,installed:bool)->u64 {
+    let prime=1099511628211u64
+    let a=(((h^c.k)*prime)^code.to_u64())*prime
+    let day=if installed {c.dry} else {c.wet}
+    let dark=if installed {c.ambient} else {c.night}
+    (((a^day.to_u64())*prime)^dark.to_u64())*prime
+}
+
+priv fn frias_plan(map:South,sun:[u8],installed:bool)->Vec<FriasChange> {
+    let none=Vec.with_capacity<FriasChange>(0)
+    if map.survey_time!=FRIAS_STAMP || map.light.len()!=SOUTH_SIZE || map.dark.len()!=SOUTH_SIZE ||
+            !strip_survey(sun) || std.bytes.load_u32_le(sun,8)!=0x2135795e {return none}
+    let grid=world_radiance()
+    let changes=Vec.with_capacity<FriasChange>(FRIAS_COUNT)
+    let before=14695981039346656037u64
+    let after=before
+    for word in frias_runs() {
+        let y=1469+(word>>24).to_i32()
+        let start=((word>>17)&127).to_i32()-66
+        let end=start+1+((word>>12)&31).to_i32()
+        let code=word&4095
+        if y>=MAP_H || end>42 {return none}
+        let row=y-NORTH_TOP
+        let base=32u64+2*((row/2)*SOLAR_W).to_u64()
+        for x in start..end {
+            if !growing_open(sun,base,x-NORTH_LEFT,row) {return none}
+            let k=(y*MAP_W+x-MAP_LEFT).to_u64()
+            let change=frias_change(x,y,code,map.dark[k],world_zone(grid,x,y),installed)
+            if map.light[k]!=(if installed {change.dry} else {change.wet}) {return none}
+            before=frias_hash(before,change,code,false)
+            after=frias_hash(after,change,code,true)
+            changes.push(change)
+        }
+    }
+    if before!=0xfcc7f795240abd9a || after!=0x989d1ca6a522f8ee || changes.len()!=FRIAS_COUNT {return none}
+    changes
+}
+
+// Call after solar_clear on band 0 while the validated footer is present.
+// No writes before the final cell agrees. An absent survey or another
+// edition keeps the complete original pair, including all night lights.
+fn frias_install(mut map:South,sun:[u8],south_crc:u32) {
+    if south_crc!=0x2135795e || sun.len()!=21286668 {return}
+    let changes=frias_plan(map,sun,false)
+    for c in changes {
+        map.light[c.k]=c.dry
+        if c.night!=c.ambient {map.dark[c.k]=c.ambient}
+    }
+}

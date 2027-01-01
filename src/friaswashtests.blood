@@ -1,0 +1,110 @@
+namespace projector
+
+test "Frias imports need an explicit exposed intermittent stream area" {
+    let t=StreamTags{}
+    stream_tag(mut t,"intermittent","yes")
+    stream_tag(mut t,"natural","water")
+    let pond=MapWay{kind:.Pond,closed:true}
+    stream_land(mut pond,t)
+    assert pond.kind==.Pond
+    stream_tag(mut t,"water","stream")
+    for w in [MapWay{kind:.Pond},MapWay{kind:.Pool,closed:true},
+            MapWay{kind:.Pond,layer: -1,closed:true},MapWay{kind:.Pond,closed:true,enclosed:true},
+            MapWay{kind:.Pond,closed:true,viaduct:true},MapWay{kind:.Road,closed:true}] {
+        let keep=w
+        stream_land(mut keep,t)
+        assert keep.kind==w.kind && keep.land==.Plain
+    }
+    let intermittent=pond
+    stream_land(mut intermittent,t)
+    assert intermittent.kind==.Sand && intermittent.land==.Wash
+    stream_tag(mut t,"intermittent","no")
+    stream_land(mut pond,t)
+    assert pond.kind==.Pond
+    stream_tag(mut t,"intermittent","yes")
+    stream_tag(mut t,"water","reservoir")
+    stream_land(mut pond,t)
+    assert pond.kind==.Pond
+}
+
+test "Frias banks keep park, housing and bare taps before grading" {
+    let park=frias_taps(24,1469,0x1b)
+    let corner=frias_taps(41,1471,0x260)
+    let west=frias_taps( -66,1535,2)
+    assert park.0==0x325629 && park.1==0x818048 && park.2==0
+    assert corner.0==0x8a7f71 && corner.1==0xb79a86 && corner.2==0
+    assert west.0==0x2f453f && west.1==0xbd9e87 && west.2==0
+    let bank=frias_change( -66,1535,2,0x172f4e,80,false)
+    assert bank.ambient==bank.night
+}
+
+test "Frias raw night changes only an exact unlit full pond" {
+    let grid=world_radiance()
+    let zone=world_zone(grid, -54,1535)
+    assert zone==81
+    let c=frias_change( -54,1535,0,0x070f18,zone,false)
+    assert c.wet==0x062b29 && c.dry==0xa8866e && c.ambient==0x17172c
+    assert night_exposure(c.ambient)==0x05050a
+    let back=frias_change( -54,1535,0,c.ambient,zone,true)
+    assert back.night==c.night && back.ambient==c.ambient
+    let glow=frias_change(18,1470,0,0x08101a,88,false)
+    assert glow.wet==0x062c2a && glow.dry==0xad8b73 && glow.ambient==0x08101a
+    let empty=no_extension()
+    frias_install(mut empty,[],0x2135795e)
+    assert frias_plan(empty,[],true).len()==0
+}
+
+@overflow(wrap)
+priv fn frias_fold(h:u64,v:u64)->u64 {(h^v)*1099511628211}
+
+test "Frias run limits and reconstructed daylight match the registered reach" {
+    let count=0u64
+    let full=0u64
+    let taps=0i32
+    let prior=0u64
+    let hash=14695981039346656037u64
+    let wet=hash
+    let dry=hash
+    for word in frias_runs() {
+        let y=1469+(word>>24).to_i32()
+        let x=((word>>17)&127).to_i32()-66
+        let end=x+1+((word>>12)&31).to_i32()
+        let code=word&4095
+        assert y<1536 && end<=42
+        for u in x..end {
+            let k=(y*MAP_W+u-MAP_LEFT).to_u64()
+            assert k>prior && k<SOUTH_SIZE
+            prior=k
+            hash=frias_fold(hash,k)
+            hash=frias_fold(hash,code.to_u64())
+            let t=frias_taps(u,y,code)
+            wet=frias_fold(wet,t.0.to_u64())
+            dry=frias_fold(dry,t.1.to_u64())
+            for i in 0u32..4 {
+                let side=(code>>(3*i))&7
+                assert side<=4
+                if side==0 {taps+=1}
+            }
+            if code==0 {full+=1}
+            count+=1
+        }
+    }
+    assert count==FRIAS_COUNT && full==1424 && taps==5855
+    assert hash==0xdb644b73b94efae0 && wet==0xf8b525ef2f79b7d2 && dry==0x18ece787e2b808d4
+}
+
+test "Frias overview adds only the changed fraction and exposes night once" {
+    let sums=FriasMean{}
+    let c=frias_change( -54,1535,0,0x070f18,81,false)
+    frias_add(mut sums,c)
+    assert frias_delta(0x406080,sums.wet,sums.dry)==0x4b6584
+    assert frias_delta(0x204060,sums.night,sums.ambient)==0x204061
+    for _ in 1i32..16 {frias_add(mut sums,c)}
+    assert frias_delta(c.wet,sums.wet,sums.dry)==c.dry
+    assert frias_delta(0x010203,sums.night,sums.ambient)==0x05050a
+    assert frias_delta(0x876543,0,0)==0x876543
+    let box=frias_box()
+    assert box.top+16<=1469 && box.bottom>=MAP_H+16
+    assert box.left+16<= -66 && box.right>=42+16
+    assert (box.left|box.top|box.right|box.bottom)&15==0
+}

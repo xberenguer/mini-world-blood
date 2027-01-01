@@ -1,0 +1,76 @@
+namespace projector
+
+// One unchanged 16x texel around the affected 4x4 squares, including
+// across the South/Valley seam. The box uses the global octave grid.
+priv fn frias_box()->MapBox {MapBox{left: -96,top:1440,right:64,bottom:1552}}
+
+@derive(Copy)
+struct FriasMean {
+    wet:u64=0,dry:u64=0,night:u64=0,ambient:u64=0
+}
+
+priv fn frias_add(mut m:FriasMean,c:FriasChange) {
+    m.wet+=zoom_pack(c.wet)
+    m.dry+=zoom_pack(c.dry)
+    if c.night!=c.ambient {
+        // RGN2 night has already passed through night_exposure.
+        m.night+=zoom_pack(night_exposure(c.night))
+        m.ambient+=zoom_pack(night_exposure(c.ambient))
+    }
+}
+
+// Subtract and add rounded contributions to the same texel. Retain its
+// other roads, rooftops and lights, even at a one-sample bank. A full
+// 4x4 square reconstructs the native mean exactly.
+priv fn frias_delta(base:u32,old:u64,new:u64)->u32 {
+    if old==new {return base}
+    let a=((old+0x800080008u64)>>4)&0xff00ff00ffu64
+    let b=((new+0x800080008u64)>>4)&0xff00ff00ffu64
+    let src=zoom_pack(base)
+    let red=((src>>16)&255).to_i32()+((b>>16)&255).to_i32()-((a>>16)&255).to_i32()
+    let green=(src>>32).to_i32()+(b>>32).to_i32()-(a>>32).to_i32()
+    let blue=(src&255).to_i32()+(b&255).to_i32()-(a&255).to_i32()
+    rgb_lamp(red,green,blue)
+}
+
+priv fn frias_overview(changes:[FriasChange],day:[u8],night:[u8])->DistrictWide {
+    let box=frias_box()
+    let width=((box.right-box.left)/4).to_u64()
+    let height=((box.bottom-box.top)/4).to_u64()
+    let sums=Vec.filled(width*height,FriasMean{})
+    for c in changes {
+        let x=(c.k.to_i32()%MAP_W+MAP_LEFT-box.left)/4
+        let y=(c.k.to_i32()/MAP_W-box.top)/4
+        frias_add(mut sums[y.to_u64()*width+x.to_u64()],c)
+    }
+    let bytes=3*width*height*21/16
+    let out=DistrictWide{area:box,tried:true,day:Vec.filled(bytes,0u8),night:Vec.filled(bytes,0u8)}
+    let first=((box.top-VALLEY_TILE_TOP)/4*8192+(box.left-VALLEY_TILE_LEFT)/4).to_u64()
+    for y in 0u64..height {
+        for x in 0u64..width {
+            let src=3*(first+y*8192+x)
+            let k=y*width+x
+            let m=sums[k]
+            let a=frias_delta(region_rgb(overview_pixel(day,src)),m.wet,m.dry)
+            let b=frias_delta(region_rgb(overview_pixel(night,src)),m.night,m.ambient)
+            district_wide_store(mut out.day,3*k,a)
+            district_wide_store(mut out.night,3*k,b)
+        }
+    }
+    out
+}
+
+// Called alongside district_wide_prepare. Keep the registered overview
+// read-only and share its reducers, fractional taps, sunlight and bloom.
+fn frias_wide_prepare(mut cache:DistrictWide,map:South,day:[u8],night:[u8],x:i32,y:i32,n:i32) {
+    if !wide_event_visible(frias_box(),x,y,n) {return}
+    if !cache.tried {
+        cache.tried=true
+        if !district_wide_pair(map.survey_time,day,night) {return}
+        let .Some(sun)=map.solar.data else {return}
+        let changes=frias_plan(map,sun,true)
+        if changes.len()!=FRIAS_COUNT {return}
+        cache=frias_overview(changes,day,night)
+    }
+    district_wide_ready(mut cache,n)
+}

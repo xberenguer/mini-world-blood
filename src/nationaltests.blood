@@ -1,0 +1,94 @@
+namespace projector
+
+test "National rejects truncated, shifted, overlapping and out of order records" {
+    let data=Vec.with_capacity<u8>(32)
+    for word in [0x3146474eu32,1798320081,0xd8ab8858,0xa3a10ea4,0x380fb3c6,
+            30365,0xfd100600,0x01a001d0] {data.push_u32_le(word)}
+    assert national_header(data) && !national_valid(data)
+    for k in 0u64..32 {
+        data[k]^=1
+        assert !national_header(data)
+        data[k]^=1
+    }
+    assert national_record(0x874bc5ea,0x9fc8a992,0)
+    assert !national_record(0x974bc5ea,0x9fc8a992,0)
+    assert !national_record(0x004bc5ea,0x9fc8a992,0)
+    assert !national_record(0x874bc5ea,0x9fc8a992,0x4bc5ea)
+    assert !national_record(0x87000010,0x9fc8a992,0)
+    assert !national_record(0x874bc5ea,0xbfc8a992,0)
+    assert !national_record(0xf04bc5ea,0x82c8a992,0)
+    assert national_record(0xf04a3a62,0x8553731a,0)
+}
+
+test "National ground keeps the fairway, range, open rough and one quarter soil edge distinct" {
+    let jan=turf_palette(growing_date(VegasTime{year:2026,month:1,day:15}),sky_bands(65536),true)
+    let jul=turf_palette(growing_date(VegasTime{year:2026,month:7,day:15}),sky_bands(65536),true)
+    let sep=turf_palette(growing_date(VegasTime{year:2026,month:9,day:15}),sky_bands(65536),true)
+    let fair=national_paint(0x0f4b9467,0xdfc3a48d)
+    assert fair.0==0x447b29 && fair.1==144
+    assert growing_shift(fair.0,national_ink(fair.1,jan))==0x4b664a
+    assert growing_shift(fair.0,national_ink(fair.1,jul))==0x4b654a
+    assert growing_shift(fair.0,national_ink(fair.1,sep))==0x59624c
+    let mixed=national_paint(0x874bc5ea,0x9fc8a992)
+    assert mixed.0==0x4d782b && mixed.1==140
+    let worn=national_paint(0x0f4818d0,0x6241610c)
+    assert worn.0==0x5a722d && worn.1==132
+    assert growing_shift(worn.0,national_ink(worn.1,jan))==0x6a6347
+    let edge=national_paint(0x043f3439,0x53b7a880)
+    assert edge.0==0xafa47f && edge.1==36
+    assert growing_shift(edge.0,national_ink(edge.1,jan))==0xb09f87
+}
+
+test "National preflights the last receiver before retiring any native ink and clips seasonal spans" {
+    let sun=Vec.filled(21286668,0xffu8)
+    std.bytes.store_u32_le_slice(mut sun,0,0x314e5553)
+    std.bytes.store_u32_le_slice(mut sun,4,1798320081)
+    std.bytes.store_u32_le_slice(mut sun,12,0xd8ab8858)
+    assert !national_registered(sun,1798320081)
+    std.bytes.store_u32_le_slice(mut sun,21286664,0xa3a10ea4)
+    assert national_registered(sun,1798320081) && !national_registered(sun,1798320080)
+    let day=Vec.filled(NORTH_SIZE,0u32)
+    let cover=Vec.filled(NORTH_BAND,0u8)
+    let records=Vec.with_capacity<u8>(16)
+    for word in [0x0f4818d0u32,0x6241610c,0xf0484b70,0x9fceaf98] {records.push_u32_le(word)}
+    let k=0x484b70u64
+    day[0x4818d0]=0x41610c
+    assert !national_matches(records,day,cover,sun)
+    day[k]=0xceaf98
+    cover[k]=1
+    assert !national_matches(records,day,cover,sun)
+    cover[k]=0
+    let m=33+2*(k/4224/2*SOLAR_W.to_u64()+k%4224/2)
+    sun[m]=0
+    assert !national_matches(records,day,cover,sun) && day[0x4818d0]==0x41610c
+    sun[m]=255
+    assert national_matches(records,day,cover,sun)
+    let plants=Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())
+    for i in (1-546-NORTH_TOP).to_u64()..GROW_ROWS {plants[i]+=2}
+    plants.push(growing_column(1645)|GROW_LAWN)
+    plants.push(growing_column(1646)|GROW_CROWN)
+    let site=national_apply(records,mut day,mut plants)
+    assert !national_matches(records,day,cover,sun)
+    assert site.rows.len()==NATIONAL_ROWS+2 && site.change.len()==NATIONAL_TEXELS
+    assert plants[GROW_ROWS]==growing_column(1645)
+    assert plants[GROW_ROWS+1]==(growing_column(1646)|GROW_CROWN)
+    assert day[0x4818d0]==0x5a722d && day[k]==0x667a38 && day[k+1]==0
+    let p=GrowingMap{north:.Some(move plants),south:.Some(Vec.filled(GROW_ROWS,GROW_ROWS.to_u32())),
+        national:move site}
+    let jan=VegasTime{year:2026,month:1,day:15}
+    let jul=VegasTime{year:2026,month:7,day:15}
+    assert growing_update(mut p,jan,65536)
+    let winter=[0x667a38u32;3]
+    growing_row(mut winter,1932, -543,p)
+    assert winter[0]==0x667a38 && winter[1]==0x7a6c50 && winter[2]==0x667a38
+    let range=[0x5a722du32]
+    growing_row(mut range,1645, -546,p)
+    assert range[0]==0x6a6347
+    assert growing_update(mut p,jul,65536)
+    let summer=[0x667a38u32]
+    growing_row(mut summer,1933, -543,p)
+    assert summer[0]==0x697150
+    assert growing_update(mut p,jan,0)
+    growing_row(mut summer,1933, -543,p)
+    assert summer[0]==0x697150
+}

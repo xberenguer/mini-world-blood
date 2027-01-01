@@ -1,0 +1,118 @@
+namespace projector
+
+// The resident RGD2 is a neutral December bake. Transplant just the
+// changed daylight into a padded rectangle. Keep the source unlit until
+// wide_pass applies the normal sun, atmosphere, lamp and shadow paths.
+const NATIONAL_X:i32=(NATIONAL_LEFT-VALLEY_TILE_LEFT)*128
+const NATIONAL_Y:i32=(NATIONAL_TOP-VALLEY_TILE_TOP)*128
+const NATIONAL_FINE:u64=3*NATIONAL_TEXELS
+const NATIONAL_BYTES:u64=NATIONAL_FINE+NATIONAL_FINE/4+NATIONAL_FINE/16
+
+struct NationalWide {
+    day:Vec<u8>=Vec.filled(0,0u8)
+    date:i32=0,ready:u8=0
+}
+
+// Each lane starts at 8192, plus the old rounding remainder and the
+// static difference. Even 16 maximum negative terms fit without borrowing
+// from an adjacent lane. The derivative is relative to the actual RGD2
+// colour so unrelated material in the same footprint stays in place.
+@inline
+priv fn national_adjust(sum:u64,d:GrowingInk)->u64 {
+    sum+zoom_pack(rgb_lamp(64+d.r,64+d.g,64+d.b))-0x4000400040u64
+}
+
+@inline
+priv fn national_texel(base:u32,sum:u64)->u32 {
+    rgb_lamp((base>>16).to_i32()+((sum>>20)&4095).to_i32()-512,
+        ((base>>8)&255).to_i32()+((sum>>36)&4095).to_i32()-512,
+        (base&255).to_i32()+((sum>>4)&4095).to_i32()-512)
+}
+
+priv fn national_wide_day(site:NationalGround,day:[u8],start:u64,stride:u64,t:VegasTime)->Vec<u8> {
+    let ink=turf_palette(growing_date(t),sky_bands(65536),true)
+    let sums=site.change.clone()
+    for y in 0u64..416 {
+        let row=y/4*116
+        for i in site.rows[y].to_u64()..site.rows[y+1].to_u64() {
+            let entry=site.rows[i]
+            let p=row+(entry>>10).to_u64()
+            sums[p]=national_adjust(sums[p],national_ink(entry&255,ink))
+        }
+    }
+    let buf=Vec.filled(NATIONAL_BYTES,0u8)
+    for y in 0u64..104 {
+        let src=start+y*stride
+        for x in 0u64..116 {
+            let i=y*116+x
+            let c=region_rgb(overview_pixel(day,src+3*x))
+            district_wide_store(mut buf,3*i,national_texel(c,sums[i]))
+        }
+    }
+    buf
+}
+
+priv fn national_wide_levels(mut w:NationalWide,n:i32) {
+    let needed=district_wide_levels(n)&(w.ready^3)
+    if needed==0 {return}
+    district_wide_reduce(mut w.day,116,104,needed)
+    w.ready|=needed
+}
+
+priv fn national_wide_clear(mut w:NationalWide)->bool {
+    if w.day.len()==0 {return false}
+    w=NationalWide{}
+    true
+}
+
+priv fn national_wide_update(mut w:NationalWide,site:NationalGround,day:[u8],
+        start:u64,stride:u64,t:VegasTime,n:i32)->bool {
+    let date=growing_key(t,65536)
+    let fresh=w.date!=date || w.day.len()!=NATIONAL_BYTES
+    if fresh {
+        w.day=national_wide_day(site,day,start,stride,t)
+        w.date=date
+        w.ready=0
+    }
+    national_wide_levels(mut w,n)
+    fresh
+}
+
+// Called before the retained-surface shortcut. A date reversal with the
+// same light still changes the material. Pans and solar epochs do not.
+// Level flags follow the exact rounded octave weights used by wide_field.
+fn national_wide_prepare(mut w:NationalWide,map:South,day:[u8],night:[u8],
+        t:VegasTime,level:i32,x:i32,y:i32,n:i32)->bool {
+    if level<=0 || x>=NATIONAL_X+NATIONAL_W*128 || x+1280*n<=NATIONAL_X ||
+            y>=NATIONAL_Y+NATIONAL_H*128 || y+832*n<=NATIONAL_Y {return false}
+    if map.solar.plants.national.rows.len()!=NATIONAL_ROWS+NATIONAL_COUNT ||
+            map.solar.plants.national.change.len()!=NATIONAL_TEXELS ||
+            !strip_matched(map) || !district_wide_pair(map.survey_time,day,night) {
+        return national_wide_clear(mut w)
+    }
+    let start=3*((NATIONAL_Y/512)*8192+NATIONAL_X/512).to_u64()
+    national_wide_update(mut w,map.solar.plants.national,day,start,8192*3,t,n)
+}
+
+@inline
+fn national_wide_row(w:NationalWide,wy:i32,first:i32,last:i32)->bool {
+    w.day.len()==NATIONAL_BYTES && wy>=NATIONAL_TOP+16 && wy<NATIONAL_TOP+NATIONAL_H-16 &&
+        last>=NATIONAL_LEFT+16 && first<NATIONAL_LEFT+NATIONAL_W-16
+}
+
+// Use the unrounded camera origin. At each level both the local grid and
+// the global source share the same 16-sample alignment and bilinear phase.
+@inline
+fn national_wide_sample(w:NationalWide,x:i32,y:i32,step:i32,unit:i32,mix:u64)->u32 {
+    let width=NATIONAL_W*128/unit
+    let height=NATIONAL_H*128/unit
+    let base=if unit==512 {0u64} else if unit==1024 {NATIONAL_FINE} else {NATIONAL_FINE+NATIONAL_FINE/4}
+    let u=region_tap(x-NATIONAL_X,step,unit,width,3)
+    let v=region_tap(y-NATIONAL_Y,step,unit,height,width*3)
+    let a=region_filter(w.day,u,v,base)
+    if mix==0 {return region_rgb(a)}
+    let low=base+(width*height*3).to_u64()
+    let s=region_tap(x-NATIONAL_X,step,unit*2,width/2,3)
+    let t=region_tap(y-NATIONAL_Y,step,unit*2,height/2,width*3/2)
+    region_rgb(region_mix(a,region_filter(w.day,s,t,low),mix))
+}

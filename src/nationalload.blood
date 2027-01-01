@@ -1,0 +1,144 @@
+namespace projector
+
+// NGF1 is a private, optional survey companion. Reuse the host's verified
+// MWLN / SUN1 pair. The canopy stamp describes exclusions already built into
+// the mask, even if live crown and parked-car shadows have been disabled.
+const NATIONAL_FILE:u64=36+8*NATIONAL_COUNT
+const NATIONAL_CRC:u32=0x2bd3551f
+
+fn national_registered(data:[u8],stamp:u64)->bool {
+    stamp==1798320081 && data.len()==21286668 && solar_grid_matches(data,stamp) &&
+        std.bytes.load_u32_le(data,12)==0xd8ab8858 &&
+        std.bytes.load_u32_le(data,data.len()-4)==0xa3a10ea4
+}
+
+priv fn national_header(raw:[u8])->bool {
+    if raw.len()<32 {return false}
+    let words=[0x3146474eu32,1798320081,0xd8ab8858,0xa3a10ea4,CANOPY_CRC,
+        NATIONAL_COUNT.to_u32(),0xfd100600,0x01a001d0]
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(raw,4*i)!=words[i] {return false}
+    }
+    true
+}
+
+priv fn national_valid(raw:[u8])->bool {
+    raw.len()==NATIONAL_FILE && national_header(raw) &&
+        std.bytes.load_u32_le(raw,NATIONAL_FILE-4)==NATIONAL_CRC &&
+        std.hash.crc32c(raw[..NATIONAL_FILE-4])==NATIONAL_CRC
+}
+
+priv fn national_record(a:u32,b:u32,last:u64)->bool {
+    let k=(a&0xffffff).to_u64()
+    if k<=last || k>=NORTH_BAND {return false}
+    let x=k.to_i32()%NORTH_COLS+NORTH_LEFT
+    let y=k.to_i32()/NORTH_COLS+NORTH_TOP
+    let f=(a>>24)&15
+    let r=a>>28
+    if x<NATIONAL_LEFT || x>=NATIONAL_LEFT+NATIONAL_W ||
+            y<NATIONAL_TOP || y>=NATIONAL_TOP+NATIONAL_H || (f|r)==0 || f&r!=0 {return false}
+    let prior=(b>>24)&31
+    if b&0x20000000!=0 {return f!=0 && prior==2}
+    if prior==31 {return true}
+    if f==0 {return prior==5 || prior==6}
+    // Residues of the eleven standalone fairway ids. A range and a
+    // standalone fairway share residue 2, hence the separate range flag.
+    prior==2 || prior==6 || prior==8 || prior==13 || prior==15 ||
+        prior==19 || prior==21 || prior==23 || prior==27
+}
+
+// Reject the entire plan before modifying the first cell. Nine of the
+// fingerprints require the band-1 solar repairs. Test the full RGB even
+// at partial edges, where the retained earth contributes to the average.
+priv fn national_matches(records:[u8],day:[u32],cover:[u8],sun:[u8])->bool {
+    if records.len()==0 || records.len()%8!=0 || day.len()!=NORTH_SIZE ||
+            cover.len()!=NORTH_BAND || sun.len()<SOLAR_BASE {return false}
+    let last=0u64
+    for i in 0u64..records.len()/8 {
+        let a=std.bytes.load_u32_le(records,8*i)
+        let b=std.bytes.load_u32_le(records,8*i+4)
+        if !national_record(a,b,last) {return false}
+        last=(a&0xffffff).to_u64()
+        if day[last]!=(b&0xffffff) || !nc_open(sun,cover,last) {return false}
+    }
+    true
+}
+
+priv fn national_ready(map:South,records:[u8])->bool {
+    if !strip_matched(map) || map.solar.bands<2 || map.solar.plants.national.rows.len()!=0 {return false}
+    let .Some(n)=map.north else {return false}
+    let .Some(cover)=n.cover else {return false}
+    let .Some(sun)=map.solar.data else {return false}
+    let .Some(plants)=map.solar.plants.north else {return false}
+    if n.survey_time!=map.survey_time || plants.len()<GROW_ROWS {return false}
+    national_matches(records,n.light,cover,sun)
+}
+
+// Keep only the rounded difference to the neutral 20261228 overview. A
+// 4x4 block can have unrelated old material, even beside a changed cell.
+// Its old sum modulo 16 preserves the exact rounding boundary. The high
+// bits of the old average will come from RGD2, including its corrections.
+priv fn national_apply(records:[u8],mut day:[u32],mut plants:[u32])->NationalGround {
+    let rows=Vec.filled(NATIONAL_ROWS,0u32)
+    let change=Vec.filled(NATIONAL_TEXELS,NATIONAL_PAD)
+    let baked=turf_palette(growing_date(vegas_date(1798488000000)),sky_bands(65536),true)
+    let line=[0u32;464]
+    let prev=[0u64;116]
+    let p=0u64
+    for j in 0i32..NATIONAL_H {
+        let y=NATIONAL_TOP+j
+        let row=(y-NORTH_TOP).to_u64()
+        let first=row*NORTH_COLS.to_u64()+(NATIONAL_LEFT-NORTH_LEFT).to_u64()
+        let base=(j/4*116).to_u64()
+        rows[j.to_u64()]=rows.len().to_u32()
+        copy_pixels(mut line,0,day,first,464)
+        growing_span(mut line,NATIONAL_LEFT,y,plants,baked)
+        for i in 0u64..116 {
+            if j%4==0 {prev[i]=0x800080008u64}
+            for k in 4*i..4*i+4 {prev[i]+=zoom_pack(line[k])}
+            if j%4==3 {change[base+i]+=prev[i]&0xf000f000fu64}
+        }
+        let cursor=plants[row].to_u64()
+        let stop=plants[row+1].to_u64()
+        while p<records.len() {
+            let a=std.bytes.load_u32_le(records,p)
+            let k=(a&0xffffff).to_u64()
+            if k>=first+464 {break}
+            let x=k-first
+            let paint=national_paint(a,std.bytes.load_u32_le(records,p+4))
+            day[k]=paint.0
+            rows.push((x.to_u32()<<8)|paint.1)
+            change[base+x/4]+=zoom_pack(paint.0)
+            change[base+x/4]-=zoom_pack(line[x])
+            // Retire just the previous ink, preserving row offsets and
+            // every other plant including the interleaved crown entries.
+            let key=growing_column(NATIONAL_LEFT+x.to_i32())
+            while cursor<stop && plants[cursor]<key {cursor+=1}
+            if cursor<stop && (plants[cursor]&0xffffff00)==key {plants[cursor]=key}
+            p+=8
+        }
+    }
+    rows[NATIONAL_ROWS-1]=rows.len().to_u32()
+    NationalGround{rows:move rows,change:move change}
+}
+
+fn national_install(mut map:South) needs {std.sys.Fs,std.sys.Stdio} {
+    if !strip_matched(map) || map.solar.plants.national.rows.len()!=0 {return}
+    let data=try {std.sys.Fs.read_regular_bounded_nofollow("national.bin",NATIONAL_FILE)?}
+        catch {std.sys.IoError{..}=>return}
+    let raw=data.view_of()
+    if !national_valid(raw) || !national_ready(map,raw[32..NATIONAL_FILE-4]) {
+        std.sys.Stdio.eprintln("Ignoring damaged or unmatched national.bin")
+        return
+    }
+    let .Some(n)=move map.north else {map.north=.None;return}
+    let index=move map.solar.plants.north
+    map.solar.plants.north=.None
+    if move index is .Some(rows) {
+        map.solar.plants.national=national_apply(raw[32..NATIONAL_FILE-4],mut n.light,mut rows)
+        map.solar.plants.north=.Some(move rows)
+        map.level= -1
+        std.sys.Stdio.eprintln("Las Vegas National · 30365 registered daylight cells")
+    }
+    map.north=.Some(move n)
+}

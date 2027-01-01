@@ -79,3 +79,32 @@ None of the 18,570
 projected deck returns overlapped the active samples. Recheck those
 clearances with the next survey and keep the downstream confluence
 separate until supported by its own gauge.
+
+## Exposed bed west of Charlie Frias Park
+
+At **−1372, 2030** on the normal Las Vegas camera, follow the wash
+southwest from the park toward Jones Boulevard. The December 26, 2026
+Nevada extract marks [this reach](https://www.openstreetmap.org/way/1460865483)
+as intermittent. [USDA NAIP, May 16, 2024](https://apps.geo.fpac.usda.gov/geo-imagery/rest/services/naip/conus_naip/ImageServer/126220?f=pjson)
+shows a pale bed with irregular margins. The [NDOT drainage inventory,
+entry 1111](https://www.dot.nv.gov/home/showpublisheddocument/19918/637695474930330000#page=11)
+lists riprap. The exposed bed is a default material. There is no local
+flow estimate. The Nellis gauge replay remains specific to its own reach.
+
+South painted a pond right up to the Valley boundary at row 1536.
+The [registered correction](../src/friaswash.blood) continues the Valley
+wash texture across 1,424 full samples and 79 mixed bank samples.
+Only 1,366 full samples also match the unlit pond at night. The other
+night colours, roads, roofs, [Jones culvert](https://www.openstreetmap.org/way/1460865484)
+and permanent water keep their original treatment. The overview applies
+the same changes before sunlight and zoom filtering.
+
+Check the run list with pyosmium and Python 3.11 or later. Supply the
+original Nevada extract and the directory with the matching neutral
+South and solar files. Geometry © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright),
+ODbL 1.0.
+
+```sh
+python3 -IB tools/terrain/frias/wash.py "$pbf" "$survey"
+blood test --release --guard -k Frias
+```

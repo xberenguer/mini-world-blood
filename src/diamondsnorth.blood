@@ -1,0 +1,166 @@
+namespace projector
+
+// Chaparral High, perimeter w196803552 and baseball w1087634372.
+// This pass runs once on the verified survey, after the daylight repairs.
+// The complete 48 x 54 window includes the displaced top and the fronts
+// of the three foreground structures. Never clear a rectangle wholesale.
+const DIA_X:i32=2757
+const DIA_Y:i32= -1142
+const DIA_AREA:u64=2592
+
+@inline
+priv fn diamonds_chap(k:u64)->u64 {
+    diamonds_byte(DIA_CHAPARRAL_CELLS[k/8],k)
+}
+
+priv fn diamonds_sun_start()->u64 {
+    32+2*(((DIA_Y-NORTH_TOP)/2)*SOLAR_W+(DIA_X-NORTH_LEFT)/2).to_u64()
+}
+
+// Load the old receiver window in cell order. RFS1 rows are unsorted
+// and omit cells made entirely of vertical walls. Check the complete
+// input before touching either exposure, any receiver, or a caster.
+// Return 1 for a full repair, 2 for a matching overview material
+// reload with the original mask and already corrected RFS1 and SUN1.
+@overflow(wrap)
+priv fn diamonds_plan(mut plan:[u32],r:RoofReceivers,mask:[u8],sun:[u8],
+        cols:u64,tiles:u64)->u8 {
+    if plan.len()!=DIA_AREA || r.rows.len()!=VALLEY_H.to_u64()+1 ||
+            cols<48 || tiles<24 || cols>4224 || tiles>2880 ||
+            mask.len()<53*cols+48 || sun.len()<2*(26*tiles+24) {return 0}
+    let first=(DIA_Y-NORTH_TOP).to_u64()
+    let left=(DIA_X-NORTH_LEFT).to_u64()
+    let stamp=14695981039346656037u64
+    let old=0u64
+    let new_count=0u64
+    for y in 0u64..54 {
+        let begin=r.rows[first+y].to_u64()
+        let end=r.rows[first+y+1].to_u64()
+        if begin>end || end>r.faces.len() {return 0}
+        for j in begin..end {
+            let f=r.faces[j]
+            let col=f&0xffffffff
+            if col<left || col>=left+48 {continue}
+            let at=y*48+col-left
+            if plan[at]!=0 || f>>32==0 || f>>32==0xffffffff {return 0}
+            plan[at]=(f>>32).to_u32()
+            old+=1
+        }
+        for x in 0u64..48 {
+            let at=y*48+x
+            let prior=plan[at].to_u64()|(mask[y*cols+x].to_u64()<<32)
+            stamp=(stamp^prior)*1099511628211
+            let id=diamonds_chap(at)
+            if id!=0 {plan[at]=DIA_CHAPARRAL_FACES[id]}
+            if plan[at]!=0 {new_count+=1}
+        }
+        // The row sweep below can never overwrite its unread suffix.
+        if new_count>old {return 0}
+    }
+    for y in 0u64..27 {
+        for x in 0u64..24 {
+            let j=2*(y*tiles+x)
+            let pair=sun[j].to_u64()|(sun[j+1].to_u64()<<8)
+            stamp=(stamp^pair)*1099511628211
+        }
+    }
+    if new_count!=47 {return 0}
+    if old==1311 && stamp==DIA_CHAPARRAL_STAMP {return 1}
+    if old==47 && stamp==DIA_CHAPARRAL_REPLAY {return 2}
+    0
+}
+
+// Rebuild just the touched rows in place, then shift the unchanged
+// suffix once. The preparatory prefix check includes ten newly
+// visible receiver cells for which the old all-wall record was absent.
+priv fn diamonds_faces(mut r:RoofReceivers,plan:[u32]) {
+    let first=(DIA_Y-NORTH_TOP).to_u64()
+    let left=(DIA_X-NORTH_LEFT).to_u64()
+    let dst=r.rows[first].to_u64()
+    for y in 0u64..54 {
+        let begin=r.rows[first+y].to_u64()
+        let end=r.rows[first+y+1].to_u64()
+        r.rows[first+y]=dst.to_u32()
+        for j in begin..end {
+            let f=r.faces[j]
+            let col=f&0xffffffff
+            if col>=left && col<left+48 {continue}
+            r.faces[dst]=f
+            dst+=1
+        }
+        for x in 0u64..48 {
+            let h=plan[y*48+x]
+            if h==0 {continue}
+            r.faces[dst]=(h.to_u64()<<32)|(left+x)
+            dst+=1
+        }
+    }
+    let last=first+54
+    let src=r.rows[last].to_u64()
+    let tail=r.faces.len()-src
+    if tail!=0 {std.slice.copy_within(mut r.faces[..],dst,src,tail)}
+    r.faces.truncate(dst+tail)
+    let delta=(src-dst).to_u32()
+    for i in last..r.rows.len() {r.rows[i]-=delta}
+}
+
+// Separate strides allow the same operation on a small test window.
+priv fn diamonds_expose(mut day:[u32],mut night:[u32],mut mask:[u8],mut sun:[u8],
+        cols:u64,tiles:u64) {
+    for y in 0u64..54 {
+        for x in 0u64..48 {
+            let tile=(y/2)*24+x/2
+            let p=2*((y/2)*tiles+x/2)
+            if (x&1)==0 && (y&1)==0 {
+                sun[p]=diamonds_nibble(DIA_CHAPARRAL_Z[tile/16],tile,sun[p])
+            }
+            let id=diamonds_chap(y*48+x)
+            if id==0 {continue}
+            let ink=DIA_CHAPARRAL_INK[id]
+            let pos=y*cols+x
+            let mix=grain(x.to_i32()/2,y.to_i32()/2)%9-4
+            day[pos]=tint((ink&0xffffff).to_u32(),mix)
+            night[pos]=tint(((ink>>24)&0xffffff).to_u32(),mix/3)
+            mask[pos]=(ink>>48).to_u8()
+            let bit=1u8<<((x&1)+2*(y&1)).to_u8()
+            if mask[pos]==0 {sun[p+1]|=bit}
+            else {sun[p+1]&=255u8^bit}
+        }
+    }
+}
+
+fn diamonds_north_install(mut map:South)->bool {
+    if !strip_matched(map) || map.solar.bands<2 {return false}
+    let start=((DIA_Y-NORTH_TOP)*NORTH_COLS+DIA_X-NORTH_LEFT).to_u64()
+    let at=diamonds_sun_start()
+    let cols=NORTH_COLS.to_u64()
+    let tiles=SOLAR_W.to_u64()
+    let plan=Vec.filled(DIA_AREA,0u32)
+    let .Some(sun)=move map.solar.data else {map.solar.data=.None;return false}
+    let .Some(n)=move map.north else {
+        map.north=.None
+        map.solar.data=.Some(move sun)
+        return false
+    }
+    let old=move n.cover
+    n.cover=.None
+    let installed=false
+    if move old is .Some(mask) {
+        let cover=move mask
+        if n.survey_time==map.survey_time && cover.len()==NORTH_BAND &&
+                n.light.len()==NORTH_SIZE && n.dark.len()==NORTH_SIZE && sun.len()>=SOLAR_BASE {
+            let mode=diamonds_plan(mut plan,map.solar.roofs,cover[start..],sun[at..],cols,tiles)
+            if mode!=0 {
+                diamonds_expose(mut n.light[start..],mut n.dark[start..],mut cover[start..],mut sun[at..],cols,tiles)
+                if mode==1 {diamonds_faces(mut map.solar.roofs,plan)}
+                map.solar.shade=.None
+                map.solar.epoch= -1
+                installed=true
+            }
+        }
+        n.cover=.Some(move cover)
+    }
+    map.north=.Some(move n)
+    map.solar.data=.Some(move sun)
+    installed
+}
